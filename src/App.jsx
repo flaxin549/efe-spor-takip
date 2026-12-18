@@ -1,3 +1,4 @@
+import { exportBackupFile } from "./utils/backup";
 import { useState, useEffect } from "react";
 import { Home, Dumbbell, Sparkles, Utensils, Settings, ChevronLeft, ChevronRight, Undo2 } from "lucide-react";
 import { DEFAULT_PROFILE, INITIAL_PROGRAM, INITIAL_BODYWEIGHTS } from "./data/programData";
@@ -89,10 +90,7 @@ export default function App() {
 
   const exportBackup = () => {
     const data = { version: "efe-v2", exportedAt: new Date().toISOString(), profile, program, history, completedSessions, bodyweights, market };
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-    a.download = `efe-spor-yedek-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
+    exportBackupFile(data);
   };
 
   const importBackup = (d) => {

@@ -21,13 +21,14 @@ jobs:
       - run: npx cap add android
       - run: npx cap sync android
 
-      - name: Android izinleri & Native DND
+      - name: Android izinleri & Native eklentiler
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i 's|<application|<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <application|' "$MANIFEST"
           cp native/DndPlugin.java android/app/src/main/java/com/efe/sportakip/DndPlugin.java
+          cp native/BackupPlugin.java android/app/src/main/java/com/efe/sportakip/BackupPlugin.java
           MAIN="android/app/src/main/java/com/efe/sportakip/MainActivity.java"
-          sed -i 's|super.onCreate(savedInstanceState);|registerPlugin(DndPlugin.class);\n        super.onCreate(savedInstanceState);|' "$MAIN"
+          sed -i 's|super.onCreate(savedInstanceState);|registerPlugin(DndPlugin.class);\n        registerPlugin(BackupPlugin.class);\n        super.onCreate(savedInstanceState);|' "$MAIN"
           if [ -f "assets/icon.png" ]; then
             for d in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
               cp assets/icon.png "android/app/src/main/res/$d/ic_launcher.png"
@@ -35,19 +36,14 @@ jobs:
             done
           fi
 
-      - name: Sabit İmza (Keystore) & Otomatik versionCode
+      - name: Sabit Imza (Keystore) & Otomatik versionCode
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "HATA: Secret bos!"; exit 1; fi
           mkdir -p ~/.android
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore || rm -f ~/.android/debug.keystore
-          fi
-          if [ ! -s ~/.android/debug.keystore ] || ! keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
-            echo "Secret bos veya uyumsuz, temiz debug.keystore uretiliyor..."
-            rm -f ~/.android/debug.keystore
-            keytool -genkey -v -keystore ~/.android/debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          echo "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -i "SHA256"
           sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/" android/app/build.gradle
           sed -i "s/versionName \"1.0\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
 

@@ -125,7 +125,7 @@ export default function SettingsTab({ profile, setProfile, bodyweights, setBodyw
       <div className="glass rounded-3xl p-4 grid grid-cols-2 gap-2">
         <button onClick={exportBackup} className="bg-card2 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"><Download className="w-4 h-4 text-lime" /> JSON Yedek Al</button>
         <label className="bg-card2 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
-          <Upload className="w-4 h-4 text-sky-400" /> JSON Yükle<input type="file" accept=".json" onChange={onImport} className="hidden" />
+          <Upload className="w-4 h-4 text-sky-400" /> JSON Yükle<input type="file" accept=".json,application/json,text/plain,*/*" onChange={onImport} className="hidden" />
         </label>
       </div>
     </div>
