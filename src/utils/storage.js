@@ -1,0 +1,46 @@
+import { Preferences } from "@capacitor/preferences";
+
+export async function saveData(key, value) {
+  const str = JSON.stringify(value);
+  try {
+    await Preferences.set({ key, value: str });
+  } catch {
+    localStorage.setItem(key, str);
+  }
+}
+
+export async function loadData(key, fallback) {
+  try {
+    const res = await Preferences.get({ key });
+    if (res && res.value) return JSON.parse(res.value);
+  } catch {}
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return fallback;
+}
+
+export function calcMacros(profile, isTrainingDay = true) {
+  const bmr = 10 * profile.weight + 6.25 * profile.height - 5 * profile.age + 5;
+  const tdee = bmr * 1.55;
+  let kcal = tdee;
+  if (profile.goal === "cut") kcal = tdee - (isTrainingDay ? 420 : 680);
+  else if (profile.goal === "bulk") kcal = tdee + (isTrainingDay ? 250 : 50);
+  const protein = Math.round(profile.weight * (isTrainingDay ? 2.15 : 1.85));
+  const fat = Math.round((kcal * 0.25) / 9);
+  const carb = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
+  return { kcal: Math.round(kcal / 10) * 10, protein, carb, fat };
+}
+
+export function distanceMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}

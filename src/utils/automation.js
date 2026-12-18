@@ -1,0 +1,57 @@
+import { LocalNotifications } from "@capacitor/local-notifications";
+import { Geolocation } from "@capacitor/geolocation";
+import { distanceMeters } from "./storage";
+
+export async function requestAllPermissions() {
+  const results = { notifications: false, location: false };
+  try {
+    const n = await LocalNotifications.requestPermissions();
+    results.notifications = n.display === "granted";
+  } catch {}
+  try {
+    const g = await Geolocation.requestPermissions();
+    results.location = g.location === "granted" || g.coarseLocation === "granted";
+  } catch {}
+  return results;
+}
+
+export async function scheduleDailyCheckins(checkinTime = "19:45", nightPrepTime = "22:45") {
+  const [ch, cm] = checkinTime.split(":").map(Number);
+  const [nh, nm] = nightPrepTime.split(":").map(Number);
+  await LocalNotifications.cancel({ notifications: [{ id: 101 }, { id: 102 }] }).catch(() => {});
+  await LocalNotifications.schedule({
+    notifications: [
+      {
+        id: 101,
+        title: "PT AI • Akşam Check-in",
+        body: "20:30 TRAIN HUB GYM idmanına gidiyor musun? Yorgunsan alternatif plan yapalım.",
+        schedule: { on: { hour: ch, minute: cm }, repeats: true, allowWhileIdle: true },
+      },
+      {
+        id: 102,
+        title: "Gece 2 Dk Hazırlık",
+        body: "Yulafı ıslatmayı, shaker'ı ve yarının öğününü hazırlamayı unutma!",
+        schedule: { on: { hour: nh, minute: nm }, repeats: true, allowWhileIdle: true },
+      },
+    ],
+  });
+}
+
+export async function testAlarmIn10Sec() {
+  await LocalNotifications.schedule({
+    notifications: [
+      {
+        id: 999,
+        title: "PT AI • Test Alarmı",
+        body: "Bildirim sistemi sorunsuz çalışıyor!",
+        schedule: { at: new Date(Date.now() + 10000), allowWhileIdle: true },
+      },
+    ],
+  });
+}
+
+export async function checkGymProximity(profile) {
+  const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 8000 });
+  const d = Math.round(distanceMeters(pos.coords.latitude, pos.coords.longitude, profile.gymLat, profile.gymLng));
+  return { distance: d, inside: d <= profile.gymRadiusMeters, lat: pos.coords.latitude, lng: pos.coords.longitude };
+}
