@@ -1,5 +1,6 @@
-import { Droplets, CheckCircle2, Clock, Sparkles, Plus, Pill } from "lucide-react";
+import { Droplets, CheckCircle2, Clock, Sparkles, Pill, Activity } from "lucide-react";
 import { calcMacros } from "../utils/storage";
+import { calcReadiness } from "../utils/proHelpers";
 
 function Ring({ value, max, color, size = 64, stroke = 6, children }) {
   const r = (size - stroke) / 2;
@@ -20,6 +21,7 @@ function Ring({ value, max, color, size = 64, stroke = 6, children }) {
 export default function DashboardTab({ profile, todayPlan, dailyLog, setDailyLog, completedSessions, onGoWorkout, onGoPTAI }) {
   const isTrainDay = todayPlan?.type === "Antrenman";
   const target = calcMacros(profile, isTrainDay);
+  const readiness = calcReadiness(dailyLog, completedSessions);
   const mealsList = dailyLog.customMeals?.length ? dailyLog.customMeals : todayPlan.meals;
   const checked = dailyLog.checkedMeals || [];
   const mealKcal = Math.round(todayPlan.kcal / Math.max(1, mealsList.length));
@@ -34,7 +36,7 @@ export default function DashboardTab({ profile, todayPlan, dailyLog, setDailyLog
   const consumedCarb = checked.length * mealCarb + extra.reduce((s, f) => s + (f.carb || 0), 0);
   const consumedFat = checked.length * mealFat + extra.reduce((s, f) => s + (f.fat || 0), 0);
   const consumedFiber = checked.length * mealFiber + extra.reduce((s, f) => s + (f.fiber || 0), 0);
-  const burned = (dailyLog.cardio ? 180 : 0) + (isTrainDay ? 0 : 0);
+  const burned = dailyLog.cardio ? 180 : 0;
   const remaining = Math.max(0, target.kcal + burned - consumedKcal);
 
   const supps = profile.supplements || ["Kreatin (5g)"];
@@ -42,6 +44,10 @@ export default function DashboardTab({ profile, todayPlan, dailyLog, setDailyLog
   const toggleSupp = (name) => setDailyLog({ ...dailyLog, suppDone: suppDone.includes(name) ? suppDone.filter((x) => x !== name) : [...suppDone, name] });
   const toggleMeal = (i) => setDailyLog({ ...dailyLog, checkedMeals: checked.includes(i) ? checked.filter((x) => x !== i) : [...checked, i] });
   const waterPct = Math.min(100, Math.round(((dailyLog.water || 0) / profile.waterGoalMl) * 100));
+
+  const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+  const weekSessions = completedSessions.filter((s) => s.date >= weekAgo);
+  const weekTonnage = weekSessions.reduce((s, x) => s + (x.tonnage || 0), 0);
 
   return (
     <div className="space-y-4 pb-24">
@@ -54,32 +60,32 @@ export default function DashboardTab({ profile, todayPlan, dailyLog, setDailyLog
         <button onClick={onGoPTAI} className="p-2.5 rounded-2xl bg-lime/15 text-lime border border-lime/30"><Sparkles className="w-5 h-5" /></button>
       </div>
 
+      {/* Readiness Skoru */}
+      <div className="glass rounded-2xl px-4 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <Activity className="w-5 h-5" style={{ color: readiness.color }} />
+          <div>
+            <p className="text-xs font-bold">Hazırlık (Readiness)</p>
+            <p className="text-[11px] text-slate-400">Durum: <b style={{ color: readiness.color }}>{readiness.label}</b></p>
+          </div>
+        </div>
+        <span className="text-2xl font-extrabold" style={{ color: readiness.color }}>%{readiness.score}</span>
+      </div>
+
       {/* Büyük Kalori Halkası */}
       <div className="glass-lime rounded-3xl p-4">
         <div className="flex items-center justify-around">
-          <div className="text-center">
-            <p className="text-lg font-bold text-slate-100">{consumedKcal}</p>
-            <p className="text-[11px] text-slate-400">Tüketilen</p>
-          </div>
+          <div className="text-center"><p className="text-lg font-bold">{consumedKcal}</p><p className="text-[11px] text-slate-400">Tüketilen</p></div>
           <Ring value={consumedKcal} max={target.kcal + burned} color="#A3E635" size={108} stroke={8}>
             <span className="text-2xl font-extrabold text-lime leading-none">{remaining}</span>
             <span className="text-[10px] text-slate-300 mt-0.5">kcal kaldı</span>
           </Ring>
-          <div className="text-center">
-            <p className="text-lg font-bold text-amber-400">{burned}</p>
-            <p className="text-[11px] text-slate-400">Harcanan</p>
-          </div>
+          <div className="text-center"><p className="text-lg font-bold text-amber-400">{burned}</p><p className="text-[11px] text-slate-400">Harcanan</p></div>
         </div>
         <p className="text-center text-[11px] text-slate-400 mt-2">Günlük limit: <b className="text-slate-200">{target.kcal} kcal</b> ({profile.goal.toUpperCase()})</p>
 
-        {/* 4 Makro Halkası */}
         <div className="grid grid-cols-4 gap-2 mt-4 pt-3 border-t border-white/10">
-          {[
-            ["Protein", consumedProt, target.protein, "#38BDF8"],
-            ["Karb", consumedCarb, target.carb, "#A3E635"],
-            ["Yağ", consumedFat, target.fat, "#FBBF24"],
-            ["Lif", consumedFiber, target.fiber, "#FB923C"],
-          ].map(([label, val, max, color]) => (
+          {[["Protein", consumedProt, target.protein, "#38BDF8"], ["Karb", consumedCarb, target.carb, "#A3E635"], ["Yağ", consumedFat, target.fat, "#FBBF24"], ["Lif", consumedFiber, target.fiber, "#FB923C"]].map(([label, val, max, color]) => (
             <div key={label} className="flex flex-col items-center">
               <Ring value={val} max={max} color={color} size={58} stroke={5}>
                 <span className="text-[11px] font-bold leading-none">{val}</span>
@@ -95,10 +101,10 @@ export default function DashboardTab({ profile, todayPlan, dailyLog, setDailyLog
         </button>
       </div>
 
-      {/* Günlük Öğünler (Tik-Tik) */}
+      {/* Öğünler */}
       <div className="glass rounded-3xl p-4 space-y-2">
         <div className="flex justify-between items-center">
-          <h3 className="text-sm font-bold">Bugünkü Öğünler {dailyLog.customMeals?.length ? <span className="text-[10px] text-lime">(PT AI Güncelledi)</span> : null}</h3>
+          <h3 className="text-sm font-bold">Bugünkü Öğünler {dailyLog.customMeals?.length ? <span className="text-[10px] text-lime">(PT AI)</span> : null}</h3>
           <span className="text-[11px] text-lime">{checked.length}/{mealsList.length}</span>
         </div>
         {mealsList.map((m, i) => {
@@ -106,16 +112,13 @@ export default function DashboardTab({ profile, todayPlan, dailyLog, setDailyLog
           return (
             <button key={i} onClick={() => toggleMeal(i)} className={`w-full text-left p-2.5 rounded-2xl text-xs flex items-start gap-2 border ${done ? "bg-lime/10 border-lime/30 text-lime" : "bg-card2 border-white/5 text-slate-200"}`}>
               <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${done ? "text-lime" : "text-slate-600"}`} />
-              <div className="flex-1">
-                <span className="font-semibold">{i + 1}. Öğün: </span>{m}
-                <p className="text-[10px] text-slate-400 mt-0.5">~{mealKcal} kcal • {mealProt}g P • {mealCarb}g K • {mealFat}g Y</p>
-              </div>
+              <div className="flex-1"><span className="font-semibold">{i + 1}. Öğün: </span>{m}<p className="text-[10px] text-slate-400 mt-0.5">~{mealKcal} kcal • {mealProt}g P • {mealCarb}g K • {mealFat}g Y</p></div>
             </button>
           );
         })}
       </div>
 
-      {/* Su + Özel Takviyeler */}
+      {/* Su + Takviyeler */}
       <div className="grid grid-cols-2 gap-3">
         <div className="glass rounded-3xl p-3.5">
           <div className="flex justify-between text-xs"><span className="text-slate-400 flex items-center gap-1"><Droplets className="w-3.5 h-3.5 text-sky-400" /> Su</span><span className="text-sky-400 font-bold">{waterPct}%</span></div>
@@ -139,9 +142,11 @@ export default function DashboardTab({ profile, todayPlan, dailyLog, setDailyLog
         </div>
       </div>
 
-      <div className="glass rounded-3xl p-3.5 flex justify-between items-center text-xs">
-        <div><p className="text-slate-400">Tamamlanan</p><p className="text-lg font-bold">{completedSessions.length} <span className="text-xs text-lime">idman</span></p></div>
-        <div className="text-right"><p className="text-slate-400">Kilo Hedefi</p><p className="text-lg font-bold">{profile.weight} → <span className="text-lime">{profile.targetWeight} kg</span></p></div>
+      {/* Haftalık Özet Karne */}
+      <div className="glass rounded-3xl p-4 grid grid-cols-3 gap-2 text-center text-xs">
+        <div><p className="text-slate-400 text-[10px]">Bu Hafta</p><p className="text-base font-bold text-lime">{weekSessions.length}/4</p><p className="text-[10px] text-slate-400">idman</p></div>
+        <div><p className="text-slate-400 text-[10px]">Tonaj</p><p className="text-base font-bold">{weekTonnage}</p><p className="text-[10px] text-slate-400">kg</p></div>
+        <div><p className="text-slate-400 text-[10px]">Kilo</p><p className="text-base font-bold">{profile.weight}→{profile.targetWeight}</p><p className="text-[10px] text-slate-400">kg</p></div>
       </div>
     </div>
   );
