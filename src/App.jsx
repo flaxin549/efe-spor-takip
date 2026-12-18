@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Home, Dumbbell, Sparkles, Utensils, Settings, ChevronLeft, ChevronRight, Undo2 } from "lucide-react";
 import { DEFAULT_PROFILE, INITIAL_PROGRAM, INITIAL_BODYWEIGHTS } from "./data/programData";
 import { INITIAL_MARKET, MEAL_PLAN } from "./data/nutritionData";
+import { INITIAL_HISTORY, INITIAL_SESSIONS } from "./data/historySeed";
 import { loadData, saveData, calcMacros } from "./utils/storage";
 import DashboardTab from "./components/DashboardTab";
 import WorkoutTab from "./components/WorkoutTab";
@@ -17,8 +18,8 @@ export default function App() {
   const [dayOffset, setDayOffset] = useState(0);
   const [profile, setProfile] = useState(DEFAULT_PROFILE);
   const [program, setProgram] = useState(INITIAL_PROGRAM);
-  const [history, setHistory] = useState({});
-  const [completedSessions, setCompletedSessions] = useState([]);
+  const [history, setHistory] = useState(INITIAL_HISTORY);
+  const [completedSessions, setCompletedSessions] = useState(INITIAL_SESSIONS);
   const [bodyweights, setBodyweights] = useState(INITIAL_BODYWEIGHTS);
   const [market, setMarket] = useState(INITIAL_MARKET);
   const [dailyLog, setDailyLog] = useState(EMPTY_DAY);
@@ -34,8 +35,10 @@ export default function App() {
     (async () => {
       setProfile(await loadData("efe_profile", DEFAULT_PROFILE));
       setProgram(await loadData("efe_program", INITIAL_PROGRAM));
-      setHistory(await loadData("efe_history", {}));
-      setCompletedSessions(await loadData("efe_sessions", []));
+      const savedHist = await loadData("efe_history", {});
+      setHistory(Object.keys(savedHist || {}).length ? { ...INITIAL_HISTORY, ...savedHist } : INITIAL_HISTORY);
+      const savedSess = await loadData("efe_sessions", []);
+      setCompletedSessions(savedSess?.length ? savedSess : INITIAL_SESSIONS);
       setBodyweights(await loadData("efe_bw", INITIAL_BODYWEIGHTS));
       setMarket(await loadData("efe_market", INITIAL_MARKET));
       setLoaded(true);

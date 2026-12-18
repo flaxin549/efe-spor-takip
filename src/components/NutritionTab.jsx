@@ -1,12 +1,17 @@
 import { useState } from "react";
-import { CheckCircle2, Plus, ShoppingCart, TrendingUp, Utensils } from "lucide-react";
+import { CheckCircle2, Plus, ShoppingCart, TrendingUp, Utensils, Trash2, Copy, Barcode, Loader2 } from "lucide-react";
 import { RECIPES, RULES } from "../data/nutritionData";
+import { lookupBarcode } from "../utils/proHelpers";
 
 export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market, setMarket, onCopyYesterday }) {
   const [sub, setSub] = useState("meals");
   const [foodName, setFoodName] = useState("");
   const [foodKcal, setFoodKcal] = useState("");
   const [foodProt, setFoodProt] = useState("");
+  const [barcode, setBarcode] = useState("");
+  const [bcLoading, setBcLoading] = useState(false);
+
+  const mealsList = dailyLog.customMeals?.length ? dailyLog.customMeals : todayPlan.meals;
 
   const toggleMeal = (i) => {
     const arr = dailyLog.checkedMeals || [];
@@ -15,9 +20,32 @@ export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market,
 
   const addExtra = () => {
     if (!foodName.trim()) return;
-    const item = { name: foodName, kcal: Number(foodKcal) || 0, protein: Number(foodProt) || 0 };
+    const item = { name: foodName, kcal: Number(foodKcal) || 0, protein: Number(foodProt) || 0, carb: 0, fat: 0, fiber: 0 };
     setDailyLog({ ...dailyLog, extraFoods: [...(dailyLog.extraFoods || []), item] });
     setFoodName(""); setFoodKcal(""); setFoodProt("");
+  };
+
+  const delExtra = (idx) => {
+    setDailyLog({ ...dailyLog, extraFoods: (dailyLog.extraFoods || []).filter((_, i) => i !== idx) });
+  };
+
+  const searchBarcode = async () => {
+    if (!barcode.trim()) return;
+    setBcLoading(true);
+    try {
+      const p = await lookupBarcode(barcode);
+      if (p) {
+        setFoodName(p.name + " (100g)");
+        setFoodKcal(String(p.kcal));
+        setFoodProt(String(p.protein));
+      } else {
+        alert("Barkod bulunamadı.");
+      }
+    } catch {
+      alert("Bağlantı hatası.");
+    } finally {
+      setBcLoading(false);
+    }
   };
 
   const updatePrice = (id, val) => {
@@ -46,11 +74,13 @@ export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market,
       {sub === "meals" && (
         <div className="space-y-3">
           <div className="glass rounded-3xl p-4 space-y-2.5">
-            <div className="flex justify-between items-center">
-              <h3 className="font-bold text-sm">{todayPlan.name} Planı</h3>
-              <span className="text-xs text-lime">~{todayPlan.kcal} kcal / {todayPlan.protein}g P</span>
+            <div className="flex justify-between items-center gap-2">
+              <h3 className="font-bold text-sm">{todayPlan.name} Planı {dailyLog.customMeals?.length ? <span className="text-[10px] text-lime">(PT AI)</span> : null}</h3>
+              <button onClick={onCopyYesterday} className="text-[10px] font-bold bg-card2 border border-white/10 text-sky-300 px-2.5 py-1 rounded-xl flex items-center gap-1">
+                <Copy className="w-3 h-3" /> Dünü Kopyala
+              </button>
             </div>
-            {todayPlan.meals.map((meal, i) => {
+            {mealsList.map((meal, i) => {
               const done = (dailyLog.checkedMeals || []).includes(i);
               return (
                 <button key={i} onClick={() => toggleMeal(i)} className={`w-full text-left p-3 rounded-2xl text-xs flex items-start gap-2.5 border ${done ? "bg-lime/10 border-lime/30 text-lime" : "bg-card2 border-white/5 text-slate-200"}`}>
@@ -62,7 +92,13 @@ export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market,
           </div>
 
           <div className="glass rounded-3xl p-4 space-y-2.5">
-            <h3 className="font-bold text-sm">Ekstra / KYK Yemek Ekle</h3>
+            <h3 className="font-bold text-sm">Ekstra / KYK Yemek & Barkod</h3>
+            <div className="flex gap-2">
+              <input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barkod no (100g değerleri)" className="flex-1 bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
+              <button onClick={searchBarcode} disabled={bcLoading} className="px-3 bg-sky-500/20 text-sky-300 border border-sky-400/30 rounded-xl text-xs font-bold flex items-center gap-1">
+                {bcLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Barcode className="w-4 h-4" />} Ara
+              </button>
+            </div>
             <div className="grid grid-cols-12 gap-2">
               <input value={foodName} onChange={(e) => setFoodName(e.target.value)} placeholder="Yemek adı" className="col-span-6 bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
               <input type="number" value={foodKcal} onChange={(e) => setFoodKcal(e.target.value)} placeholder="kcal" className="col-span-2 bg-oled border border-white/10 rounded-xl py-2 text-center text-xs" />
@@ -70,9 +106,10 @@ export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market,
               <button onClick={addExtra} className="col-span-2 bg-lime text-oled rounded-xl flex items-center justify-center"><Plus className="w-4 h-4" /></button>
             </div>
             {(dailyLog.extraFoods || []).map((f, idx) => (
-              <div key={idx} className="flex justify-between text-xs bg-oled/60 px-3 py-2 rounded-xl">
-                <span>{f.name}</span>
-                <span className="text-sky-400">{f.kcal} kcal • {f.protein}g P</span>
+              <div key={idx} className="flex items-center justify-between text-xs bg-oled/60 px-3 py-2 rounded-xl gap-2">
+                <span className="flex-1 truncate">{f.name}</span>
+                <span className="text-sky-400 shrink-0">{f.kcal} kcal • {f.protein}g P</span>
+                <button onClick={() => delExtra(idx)} className="text-rose-400 p-1"><Trash2 className="w-3.5 h-3.5" /></button>
               </div>
             ))}
           </div>
