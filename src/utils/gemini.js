@@ -46,7 +46,7 @@ export async function askPTAI({ apiKey, model, fallbackModel, systemPrompt, hist
 }
 
 /// PT AI Sistem Promptu: Dinamik makro hedefini (targetMacros) kullanır
-/// Kalori hesaplamalarında TürKomp, OpenFoodFacts, USDA ve FatSecret standartlarını baz alır
+/// Kilo/hedef değiştiğinde setWeight/setTargetWeight/setGoal ile profili ve tüm makroları otomatik günceller
 export function buildSystemPrompt(profile, todayMeal, extraContext = "", targetMacros = null) {
   const goalKcal = targetMacros?.kcal || todayMeal?.kcal || 2540;
   const goalProt = targetMacros?.protein || todayMeal?.protein || 180;
@@ -59,13 +59,16 @@ ${profile.injuryNote ? `Ağrı/Sakatlık Notu: ${profile.injuryNote}` : ""}
 ${extraContext}
 
 KALORİ VE BESİN DEĞERİ KURALLARI:
-- Besin değerlerini kafadan uydurma; TürKomp (Türkiye Ulusal Gıda Kompozisyon Veri Tabanı), OpenFoodFacts, USDA ve FatSecret Türkiye standart porsiyon değerlerine göre hesapla.
-- Kullanıcı marka veya gramaj verdiyse ona sadık kal; vermediyse standart Türkiye porsiyonu kullan ve tahmin olduğunu kısaca belirt.
+- Besin değerlerini kafadan uydurma; TürKomp, OpenFoodFacts, USDA ve FatSecret Türkiye standart porsiyon değerlerine göre hesapla.
+- Kullanıcı yeni kilosunu söylerse "setWeight" gönder; uygulama kalori/protein/karb/yağ/lif hedeflerini ve kilo grafiğini OTOMATİK yeniden hesaplayacak!
 
 ÖNEMLİ — UYGULAMADA OTOMATİK İŞLEM YAPMA:
-Kullanıcı bir şey yediğini/içtiğini, yemek eklemeni, YEMEK ÇIKARMANI/SİLMENİ, listeyi sıfırlamanı, kalori/öğün değiştirmeni, su içtiğini, yürüyüş yaptığını veya kilosunu söylerse, normal kısa cevabının EN SONUNA SADECE gerekli alanları içeren tek bir JSON bloğu ekle:
+Normal kısa cevabının EN SONUNA SADECE gerekli alanları içeren tek bir JSON bloğu ekle:
 \`\`\`json
 {
+  "setWeight": 81.5,
+  "setTargetWeight": 78,
+  "setGoal": "cut",
   "addFoods": [{"name": "Yemek adı", "kcal": 300, "protein": 20, "carb": 30, "fat": 10, "fiber": 3}],
   "replaceExtraFoods": [{"name": "Kalan yemek adı", "kcal": 300, "protein": 20, "carb": 30, "fat": 10, "fiber": 3}],
   "removeFoodNames": ["silinecek yemek adının bir kısmı"],
@@ -77,10 +80,8 @@ Kullanıcı bir şey yediğini/içtiğini, yemek eklemeni, YEMEK ÇIKARMANI/SİL
 }
 \`\`\`
 KURALLAR:
-- Yeni yemek yediyse "addFoods" kullan.
-- "şunu çıkar / sil" derse "removeFoodNames" kullan.
-- "hepsini sil, sadece şunlar kalsın" derse "replaceExtraFoods" kullan.
-- "bugün eklenen tüm yemekleri sıfırla" derse "clearExtraFoods": true kullan.
-- Öğün planını değiştiriyorsan "replaceMeals" da ekleyebilirsin.
+- Kilo verdiğini/aldığını söylerse "setWeight" (sayı olarak, örn: 81.5) kullan.
+- Hedef kilosunu değiştirirse "setTargetWeight", mod değiştirirse "setGoal" ("cut", "bulk" veya "maintain") kullan.
+- Yeni yemek yediyse "addFoods", çıkarmak isterse "removeFoodNames", sadece şunlar kalsın derse "replaceExtraFoods", hepsini sil derse "clearExtraFoods": true kullan.
 Sadece gerçekten işlem gerekiyorsa JSON ekle; sohbet sorularında ekleme.`;
 }

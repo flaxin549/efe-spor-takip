@@ -3,29 +3,27 @@ import { Send, Camera, Sparkles, Loader2, Trash2, CheckCircle2 } from "lucide-re
 import { askPTAI, buildSystemPrompt } from "../utils/gemini";
 import { calcMacros } from "../utils/storage";
 
-/// Hızlı sohbet butonları
 const QUICK = [
   "2 haşlanmış yumurta ve 1 dilim ekmek yedim, ekle",
   "500 ml su içtim, ekle",
   "Bugün yorgunum, öğün ve idmanı hafiflet",
-  "Bugün +400 kcal fazla yedim, nasıl dengeleyim?",
+  "Kilo verdim, güncel kilomu ve hedeflerimi güncelle",
 ];
 
-/// AI yanıtı içindeki ```json ... ``` bloğunu ayıklar
 function extractActions(text) {
   const m = text.match(/```json\s*([\s\S]*?)```/);
   if (!m) return null;
   try { return JSON.parse(m[1]); } catch { return null; }
 }
 
-/// PT AI Sekmesi: Ana ekranla aynı calcMacros hedefini kullanır
-export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, market, messages, setMessages }) {
+/// PT AI Sekmesi: Yemek/su/kardiyo yanında setWeight, setTargetWeight ve setGoal ile tüm hedefleri otomatik günceller
+export default function PTAITab({ profile, setProfile, bodyweights, setBodyweights, todayPlan, dailyLog, setDailyLog, market, messages, setMessages }) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [aiStep, setAiStep] = useState("Düşünüyor...");
   useEffect(() => {
     if (!loading) return;
-    const steps = ["Düşünüyor...", "TürKomp & makro analiz ediliyor...", "Kalori & liste güncelleniyor..."];
+    const steps = ["Düşünüyor...", "TürKomp & makro analiz ediliyor...", "Kalori & hedefler güncelleniyor..."];
     let i = 0; setAiStep(steps[0]);
     const iv = setInterval(() => { i = (i + 1) % steps.length; setAiStep(steps[i]); }, 1400);
     return () => clearInterval(iv);
@@ -44,11 +42,14 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
     reader.readAsDataURL(file);
   };
 
-  /// AI aksiyonlarını dailyLog üzerine uygular (ekleme, çıkarma, sıfırlama)
+  /// AI aksiyonlarını hem dailyLog hem profile/bodyweights üzerine uygular
   const applyActions = (act) => {
     if (!act) return [];
     const logs = [];
     const next = { ...dailyLog };
+    let nextProfile = { ...profile };
+    let profileChanged = false;
+
     const cleanFood = (f) => ({
       name: f.name || "Yemek",
       kcal: Number(f.kcal) || 0,
@@ -58,6 +59,35 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
       fiber: Number(f.fiber) || 0,
     });
 
+    /// Kilo, hedef kilo ve mod güncelleme -> calcMacros otomatik yeniden hesaplar
+    if (Number(act.setWeight) > 30 && Number(act.setWeight) < 250) {
+      const w = Number(act.setWeight);
+      nextProfile.weight = w;
+      profileChanged = true;
+      const today = new Date().toISOString().slice(0, 10);
+      if (setBodyweights) {
+        const list = [...(bodyweights || [])];
+        const idx = list.findIndex((x) => x.date === today);
+        if (idx >= 0) list[idx] = { ...list[idx], kg: w };
+        else list.push({ date: today, kg: w, waist: 0 });
+        setBodyweights(list);
+      }
+      const newMacros = calcMacros(nextProfile, todayPlan?.type === "Antrenman");
+      logs.push(`Kilo: ${w} kg • Yeni hedef: ${newMacros.kcal} kcal / ${newMacros.protein}g P`);
+    }
+    if (Number(act.setTargetWeight) > 30 && Number(act.setTargetWeight) < 250) {
+      nextProfile.targetWeight = Number(act.setTargetWeight);
+      profileChanged = true;
+      logs.push(`Hedef kilo: ${nextProfile.targetWeight} kg`);
+    }
+    if (["cut", "bulk", "maintain"].includes(act.setGoal)) {
+      nextProfile.goal = act.setGoal;
+      profileChanged = true;
+      const newMacros = calcMacros(nextProfile, todayPlan?.type === "Antrenman");
+      logs.push(`Mod: ${act.setGoal.toUpperCase()} (${newMacros.kcal} kcal)`);
+    }
+    if (profileChanged && setProfile) setProfile(nextProfile);
+
     if (act.clearExtraFoods === true) {
       next.extraFoods = [];
       logs.push("Eklenen tüm yemekler temizlendi");
@@ -66,22 +96,15 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
     if (Array.isArray(act.replaceExtraFoods)) {
       const cleaned = act.replaceExtraFoods.map(cleanFood);
       next.extraFoods = cleaned;
-      logs.push(
-        cleaned.length
-          ? `Yemekler güncellendi (${cleaned.map((f) => f.name).join(", ")})`
-          : "Eklenen yemekler sıfırlandı"
-      );
+      logs.push(cleaned.length ? `Yemekler güncellendi (${cleaned.map((f) => f.name).join(", ")})` : "Eklenen yemekler sıfırlandı");
     } else {
       if (Array.isArray(act.removeFoodNames) && act.removeFoodNames.length) {
         const terms = act.removeFoodNames.map((t) => String(t).toLowerCase().trim()).filter(Boolean);
         const before = (next.extraFoods || []).length;
-        next.extraFoods = (next.extraFoods || []).filter(
-          (f) => !terms.some((t) => (f.name || "").toLowerCase().includes(t))
-        );
+        next.extraFoods = (next.extraFoods || []).filter((f) => !terms.some((t) => (f.name || "").toLowerCase().includes(t)));
         const removed = before - next.extraFoods.length;
         if (removed > 0) logs.push(`${removed} yemek çıkarıldı`);
       }
-
       if (Array.isArray(act.addFoods) && act.addFoods.length) {
         const cleaned = act.addFoods.map(cleanFood);
         next.extraFoods = [...(next.extraFoods || []), ...cleaned];
@@ -106,7 +129,9 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
       next.mood = Number(act.setMood);
       logs.push(`Ruh hali: ${act.setMood}/5`);
     }
-    if (logs.length) setDailyLog(next);
+    if (logs.some((l) => !l.startsWith("Kilo:") && !l.startsWith("Hedef kilo:") && !l.startsWith("Mod:"))) {
+      setDailyLog(next);
+    }
     return logs;
   };
 
@@ -142,9 +167,9 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <div className="w-9 h-9 rounded-2xl bg-lime/20 border border-lime/40 flex items-center justify-center text-lime"><Sparkles className="w-5 h-5" /></div>
-          <div><h2 className="font-bold text-base">PT AI v3</h2><p className="text-[11px] text-slate-400">Hafızalı • Dinamik hedef • TürKomp</p></div>
+          <div><h2 className="font-bold text-base">PT AI v3 Final</h2><p className="text-[11px] text-slate-400">Hafızalı • Kilo/Makro oto • TürKomp</p></div>
         </div>
-        <button onClick={() => setMessages([{ role: "ai", text: "Hafıza temizlendi Efe! Ne yedin veya bugün ne yapalım?" }])} className="p-2 rounded-xl bg-card2 text-slate-400"><Trash2 className="w-4 h-4" /></button>
+        <button onClick={() => setMessages([{ role: "ai", text: "Hafıza temizlendi Efe! Ne yedin veya kilon değişti mi?" }])} className="p-2 rounded-xl bg-card2 text-slate-400"><Trash2 className="w-4 h-4" /></button>
       </div>
 
       <div className="flex-1 overflow-y-auto space-y-3 pr-1 pb-2">
@@ -182,7 +207,7 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
       <div className="flex gap-2 pt-1 pb-2">
         <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={onFile} className="hidden" />
         <button onClick={() => fileRef.current?.click()} className="p-3 rounded-2xl bg-card2 border border-white/10 text-sky-400"><Camera className="w-5 h-5" /></button>
-        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} placeholder="Örn: 2 yumurta yedim, ekle..." className="flex-1 bg-card border border-white/10 rounded-2xl px-4 text-sm outline-none focus:border-lime/50" />
+        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} placeholder="Örn: 80 kiloyum / 2 yumurta yedim..." className="flex-1 bg-card border border-white/10 rounded-2xl px-4 text-sm outline-none focus:border-lime/50" />
         <button onClick={() => send()} disabled={loading} className="p-3 rounded-2xl bg-lime text-oled font-bold disabled:opacity-50"><Send className="w-5 h-5" /></button>
       </div>
     </div>
