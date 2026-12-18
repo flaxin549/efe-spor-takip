@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CheckCircle2, Plus, ShoppingCart, TrendingUp, Utensils } from "lucide-react";
 import { RECIPES, RULES } from "../data/nutritionData";
 
-export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market, setMarket }) {
+export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market, setMarket, onCopyYesterday }) {
   const [sub, setSub] = useState("meals");
   const [foodName, setFoodName] = useState("");
   const [foodKcal, setFoodKcal] = useState("");

@@ -72,6 +72,12 @@ export default function App() {
     saveData("efe_auto_snapshot", { date: new Date().toISOString(), completedSessions, history, bodyweights, market });
   }, [loaded, profile, program, history, completedSessions, bodyweights, market, dailyLog, dateKey]);
 
+  const copyYesterday = async () => {
+    const y = new Date(Date.now() + (dayOffset - 1) * 86400000).toISOString().slice(0, 10);
+    const yl = await loadData("efe_daily_" + y, null);
+    if (!yl) return;
+    updateDaily({ ...dailyLog, extraFoods: [...(dailyLog.extraFoods || []), ...(yl.extraFoods || [])], customMeals: yl.customMeals || dailyLog.customMeals });
+  };
   const updateDaily = (next) => {
     setUndoState(dailyLog);
     setDailyLog(next);
@@ -119,7 +125,7 @@ export default function App() {
       {tab === "home" && <DashboardTab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} completedSessions={completedSessions} onGoWorkout={() => setTab("workout")} onGoPTAI={() => setTab("ai")} />}
       {tab === "workout" && <WorkoutTab profile={profile} program={program} setProgram={setProgram} history={history} setHistory={setHistory} completedSessions={completedSessions} setCompletedSessions={setCompletedSessions} />}
       {tab === "ai" && <PTAITab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} market={market} messages={messages} setMessages={setMessages} />}
-      {tab === "nutrition" && <NutritionTab todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} market={market} setMarket={setMarket} />}
+      {tab === "nutrition" && <NutritionTab todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} market={market} setMarket={setMarket} onCopyYesterday={copyYesterday} />}
       {tab === "settings" && <SettingsTab profile={profile} setProfile={setProfile} bodyweights={bodyweights} setBodyweights={setBodyweights} exportBackup={exportBackup} importBackup={importBackup} />}
 
       {undoState && (
