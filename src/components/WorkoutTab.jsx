@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { Timer, RefreshCw, Plus, Trash2, CheckCircle2, Trophy, ShieldAlert, BarChart3, History, Disc, Play, Pause, RotateCcw, Wifi, WifiOff, Flame } from "lucide-react";
+import { Timer, RefreshCw, Plus, Trash2, CheckCircle2, Trophy, BarChart3, Disc, Play, Pause, RotateCcw, Wifi, WifiOff, Flame, TrendingUp, Target } from "lucide-react";
 import { REST_SETTINGS } from "../data/programData";
 import { calc1RM, calcPlates, calcWeeklyMuscleSets } from "../utils/proHelpers";
 
@@ -10,6 +10,32 @@ const WEEK_RHYTHM = [
   { d: "Cum", active: true, code: "LB" }, { d: "Cmt", active: false, code: "OFF" },
   { d: "Paz", active: false, code: "OFF" },
 ];
+
+/// Progressive Overload Hesaplayıcı:
+/// Hedef tekrar aralığının üst sınırına ulaşıldıysa bir sonraki seans için +2.5 kg önerir
+function getTargetPlan(ex, histList, deload) {
+  const nums = String(ex.repRange || "8-10").match(/\d+/g)?.map(Number) || [8, 10];
+  const minR = nums[0] || 8;
+  const maxR = nums[1] || minR;
+  const targetSets = Number(ex.sets) || 3;
+  const last = histList.slice(-1)[0];
+  if (!last || !last.sets?.length) {
+    return { targetSets, minR, maxR, targetKg: 20, targetRep: minR, status: "first", deltaKg: 0 };
+  }
+  const bestSet = last.sets.reduce((b, s) => (Number(s.kg) > Number(b.kg) ? s : b), last.sets[0]);
+  const lastKg = Number(bestSet.kg) || 20;
+  const hitAll = last.sets.every((s) => Number(s.r) >= maxR);
+  const hitTop = Number(bestSet.r) >= maxR;
+  const step = lastKg >= 40 ? 2.5 : 2;
+  const rawKg = hitAll || hitTop ? lastKg + step : lastKg;
+  const targetKg = deload ? Math.round((rawKg * 0.7) / 0.5) * 0.5 : rawKg;
+  return {
+    targetSets, minR, maxR, targetKg,
+    targetRep: hitAll || hitTop ? minR : Math.min(maxR, Number(bestSet.r) + 1),
+    status: deload ? "deload" : hitAll || hitTop ? "up" : "hold",
+    deltaKg: hitAll || hitTop ? step : 0,
+  };
+}
 
 export default function WorkoutTab({ profile, program, setProgram, history, setHistory, completedSessions, setCompletedSessions }) {
   const [dayIdx, setDayIdx] = useState(0);
@@ -25,7 +51,6 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
     try { return JSON.parse(localStorage.getItem(SYNC_QUEUE_KEY) || "[]").length; } catch { return 0; }
   });
   const day = program[dayIdx] || program[0];
-
   useEffect(() => {
     const flushQueue = () => {
       try {
@@ -65,15 +90,17 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
     }));
     return { tonnage, completed, total, workSets, pct: total ? Math.round((completed / total) * 100) : 0 };
   }, [setsMap]);
+
   const addSet = (ex) => {
     if (!swRunning && swSeconds === 0) setSwRunning(true);
     const prev = setsMap[ex.name] || [];
-    const lastHist = (history[ex.name] || []).slice(-1)[0]?.sets?.slice(-1)[0];
     const lastCur = prev.slice(-1)[0];
-    const kg = lastCur ? lastCur.kg : lastHist ? (profile.deloadMode ? Math.round(lastHist.kg * 0.7) : lastHist.kg) : 20;
-    const r = lastCur ? lastCur.r : lastHist ? lastHist.r : 10;
-    setSetsMap({ ...setsMap, [ex.name]: [...prev, { kg, r, warmup: prev.length === 0 && !lastCur, done: false }] });
+    const plan = getTargetPlan(ex, history[ex.name] || [], profile.deloadMode);
+    const kg = lastCur ? lastCur.kg : plan.targetKg;
+    const r = lastCur ? lastCur.r : plan.targetRep;
+    setSetsMap({ ...setsMap, [ex.name]: [...prev, { kg, r, warmup: false, done: false }] });
   };
+
   const updSet = (exName, i, field, val) => {
     const next = [...(setsMap[exName] || [])];
     next[i] = { ...next[i], [field]: val };
@@ -83,6 +110,7 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
       setRestLeft(next[i].warmup ? REST_SETTINGS.warmup : REST_SETTINGS[ex?.type || "isolation"]);
     }
   };
+
   const delSet = (exName, i) => setSetsMap({ ...setsMap, [exName]: (setsMap[exName] || []).filter((_, idx) => idx !== i) });
   const swapAlt = (exIdx, newName) => {
     const copy = JSON.parse(JSON.stringify(program));
@@ -90,6 +118,7 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
     const old = ex.name; ex.alts = ex.alts.map((a) => (a === newName ? old : a)); ex.name = newName;
     setProgram(copy);
   };
+
   const finishWorkout = () => {
     const today = new Date().toISOString().slice(0, 10);
     let tonnage = 0, totalSets = 0; const prs = []; const nextHist = { ...history };
@@ -122,7 +151,7 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
               <span className="font-extrabold text-sm text-white">HYPERTROPHY OS</span>
               <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#C8FF00] text-[#07080B]">NO.5</span>
             </div>
-            <p className="text-[10px] text-slate-400">4 Gün Upper/Lower • Offline-First</p>
+            <p className="text-[10px] text-slate-400">Otomatik Overload • Offline-First</p>
           </div>
           <div className={`flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full border ${isOnline ? "bg-[#C8FF00]/10 text-[#C8FF00] border-[#C8FF00]/30" : "bg-[#FF9F1C]/15 text-[#FF9F1C] border-[#FF9F1C]/30"}`}>
             {isOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
@@ -203,6 +232,7 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
               const last = histList.slice(-1)[0];
               const bestKg = Math.max(0, ...histList.flatMap((h) => h.sets.map((s) => s.kg)));
               const best1RM = Math.max(0, ...histList.flatMap((h) => h.sets.map((s) => calc1RM(s.kg, s.r))));
+              const plan = getTargetPlan(ex, histList, profile.deloadMode);
               const cur = setsMap[ex.name] || [];
               return (
                 <div key={ex.id} className={`forge-card p-4 space-y-2.5 ${cur.length > 0 && cur.every((s) => s.done) ? "all-done" : ""}`}>
@@ -215,11 +245,29 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
                       <h3 className="font-bold text-sm text-white mt-1">{ex.name}</h3>
                     </div>
                     <div className="flex gap-1.5 shrink-0">
-                      {bestKg > 20 && <button onClick={() => setPlateKg(bestKg)} className="p-2 rounded-xl bg-[#161B26] text-[#FF9F1C]"><Disc className="w-4 h-4" /></button>}
+                      <button onClick={() => setPlateKg(plan.targetKg)} className="p-2 rounded-xl bg-[#161B26] text-[#FF9F1C]"><Disc className="w-4 h-4" /></button>
                       <button onClick={() => ex.alts[0] && swapAlt(exIdx, ex.alts[0])} className="p-2 rounded-xl bg-[#161B26] text-[#00E5FF]"><RefreshCw className="w-4 h-4" /></button>
                     </div>
                   </div>
-                  {last && <div className="text-[11px] text-slate-300 bg-[#07080B]/80 px-3 py-1.5 rounded-xl tabular-nums"><b>Son ({last.date}):</b> {last.sets.map((s) => `${s.kg}×${s.r}`).join(" • ")}</div>}
+
+                  {/* Ayrı HEDEF Set/Tekrar ve Hedef Ağırlık Kutusu */}
+                  <div className={`grid grid-cols-2 gap-2 p-2.5 rounded-xl border ${plan.status === "up" ? "bg-[#C8FF00]/10 border-[#C8FF00]/40" : "bg-[#07080B]/80 border-white/10"}`}>
+                    <div>
+                      <p className="text-[9px] text-slate-400 font-bold flex items-center gap-1"><Target className="w-3 h-3 text-[#00E5FF]" /> HEDEF SET × TEKRAR</p>
+                      <p className="tabular-nums text-xs font-extrabold text-white mt-0.5">{plan.targetSets} × {plan.minR}–{plan.maxR} tekrar</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[9px] text-slate-400 font-bold flex items-center justify-end gap-1">
+                        {plan.status === "up" && <TrendingUp className="w-3 h-3 text-[#C8FF00]" />} HEDEF AĞIRLIK
+                      </p>
+                      <p className="tabular-nums text-xs font-extrabold text-[#C8FF00] mt-0.5">
+                        {plan.targetKg} kg {plan.deltaKg > 0 ? `(+${plan.deltaKg})` : ""}
+                      </p>
+                    </div>
+                  </div>
+
+                  {last && <div className="text-[10px] text-slate-400 bg-[#07080B]/60 px-3 py-1.5 rounded-xl tabular-nums"><b>Son ({last.date}):</b> {last.sets.map((s) => `${s.kg}×${s.r}`).join(" • ")}</div>}
+
                   {cur.map((s, si) => (
                     <div key={si} className="grid grid-cols-12 gap-1.5 items-center text-xs">
                       <button onClick={() => updSet(ex.name, si, "warmup", !s.warmup)} className={`col-span-2 py-2 rounded-xl font-bold text-[10px] ${s.warmup ? "bg-[#FF9F1C]/20 text-[#FF9F1C]" : "bg-[#00E5FF]/15 text-[#00E5FF]"}`}>{s.warmup ? "ISIN" : "ÇAL"}</button>
@@ -229,7 +277,7 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
                       <button onClick={() => delSet(ex.name, si)} className="col-span-1 text-[#FF3B5C] flex justify-center"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   ))}
-                  <button onClick={() => addSet(ex)} className="spring-btn w-full py-2 rounded-xl bg-[#161B26] border border-white/10 text-xs font-bold text-[#C8FF00] flex items-center justify-center gap-1"><Plus className="w-4 h-4" /> Set Ekle</button>
+                  <button onClick={() => addSet(ex)} className="spring-btn w-full py-2 rounded-xl bg-[#161B26] border border-white/10 text-xs font-bold text-[#C8FF00] flex items-center justify-center gap-1"><Plus className="w-4 h-4" /> Set Ekle ({plan.targetKg}kg × {plan.targetRep})</button>
                 </div>
               );
             })}
