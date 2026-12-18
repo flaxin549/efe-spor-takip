@@ -91,7 +91,7 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
       });
       const actions = extractActions(reply);
       const applied = applyActions(actions);
-      const cleanText = reply.replace(/```json[\s\S]*?```/g, "").trim();
+      const cleanText = reply.replace(/```json[\s\S]*?```/g, "").replace(/\*\*/g, "").trim();
       setMessages([...nextMsgs, { role: "ai", text: cleanText, applied }]);
       setImgPreview(null); setImgBase64(null);
     } catch (err) {

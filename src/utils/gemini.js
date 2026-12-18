@@ -21,7 +21,7 @@ export async function askPTAI({ apiKey, model, fallbackModel, systemPrompt, hist
       body: JSON.stringify({
         systemInstruction: systemPrompt ? { parts: [{ text: systemPrompt }] } : undefined,
         contents,
-        generationConfig: { temperature: 0.5, maxOutputTokens: 512 },
+        generationConfig: { temperature: 0.5, maxOutputTokens: 4096 },
       }),
     });
     if (!res.ok) {
