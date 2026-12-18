@@ -18,6 +18,14 @@ function extractActions(text) {
 export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, market, messages, setMessages }) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [aiStep, setAiStep] = useState("Düşünüyor...");
+  useEffect(() => {
+    if (!loading) return;
+    const steps = ["Düşünüyor...", "Program & makro analiz ediliyor...", "Kalori & liste güncelleniyor..."];
+    let i = 0; setAiStep(steps[0]);
+    const iv = setInterval(() => { i = (i + 1) % steps.length; setAiStep(steps[i]); }, 1400);
+    return () => clearInterval(iv);
+  }, [loading]);
   const [imgPreview, setImgPreview] = useState(null);
   const [imgBase64, setImgBase64] = useState(null);
   const fileRef = useRef();
@@ -118,7 +126,7 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
             )}
           </div>
         ))}
-        {loading && <div className="flex items-center gap-2 text-xs text-lime px-2"><Loader2 className="w-4 h-4 animate-spin" /> PT AI düşünüyor...</div>}
+        {loading && <div className="flex items-center gap-2 text-xs text-lime px-2"><Loader2 className="w-4 h-4 animate-spin" /> {aiStep}</div>}
         <div ref={endRef} />
       </div>
 

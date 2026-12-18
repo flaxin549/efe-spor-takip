@@ -3,7 +3,7 @@ export async function askPTAI({ apiKey, model, fallbackModel, systemPrompt, hist
     throw new Error("Ayarlar'dan ücretsiz Google AI Studio Gemini API anahtarını gir.");
   }
 
-  const recent = history.slice(-16).map((m) => ({
+  const recent = history.slice(-8).map((m) => ({
     role: m.role === "user" ? "user" : "model",
     parts: [{ text: (m.text || "").replace(/```json[\s\S]*?```/g, "").trim() || "..." }],
   }));
@@ -21,7 +21,7 @@ export async function askPTAI({ apiKey, model, fallbackModel, systemPrompt, hist
       body: JSON.stringify({
         systemInstruction: systemPrompt ? { parts: [{ text: systemPrompt }] } : undefined,
         contents,
-        generationConfig: { temperature: 0.5, maxOutputTokens: 900 },
+        generationConfig: { temperature: 0.5, maxOutputTokens: 512 },
       }),
     });
     if (!res.ok) {

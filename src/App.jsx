@@ -124,7 +124,7 @@ export default function App() {
 
       {tab === "home" && <DashboardTab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} completedSessions={completedSessions} onGoWorkout={() => setTab("workout")} onGoPTAI={() => setTab("ai")} />}
       {tab === "workout" && <WorkoutTab profile={profile} program={program} setProgram={setProgram} history={history} setHistory={setHistory} completedSessions={completedSessions} setCompletedSessions={setCompletedSessions} />}
-      {tab === "ai" && <PTAITab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} market={market} messages={messages} setMessages={setMessages} />}
+      <div className={tab === "ai" ? "" : "hidden"}><PTAITab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} market={market} messages={messages} setMessages={setMessages} /></div>
       {tab === "nutrition" && <NutritionTab todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} market={market} setMarket={setMarket} onCopyYesterday={copyYesterday} />}
       {tab === "settings" && <SettingsTab profile={profile} setProfile={setProfile} bodyweights={bodyweights} setBodyweights={setBodyweights} exportBackup={exportBackup} importBackup={importBackup} />}
 
