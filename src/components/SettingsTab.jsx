@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bell, MapPin, Download, Upload, KeyRound, ShieldCheck, Scale } from "lucide-react";
+import { Bell, MapPin, Download, Upload, KeyRound, ShieldCheck, Scale, Pill, Plus, Trash2 } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip } from "recharts";
 import { requestAllPermissions, scheduleDailyCheckins, testAlarmIn10Sec, checkGymProximity } from "../utils/automation";
 import { askPTAI } from "../utils/gemini";
@@ -8,15 +8,22 @@ export default function SettingsTab({ profile, setProfile, bodyweights, setBodyw
   const [status, setStatus] = useState("");
   const [newKg, setNewKg] = useState(profile.weight);
   const [newWaist, setNewWaist] = useState("");
+  const [suppInput, setSuppInput] = useState("");
+  const supps = profile.supplements || ["Kreatin (5g)"];
+
+  const addSupp = () => {
+    if (!suppInput.trim()) return;
+    setProfile({ ...profile, supplements: [...supps, suppInput.trim()] });
+    setSuppInput("");
+  };
+  const delSupp = (name) => setProfile({ ...profile, supplements: supps.filter((x) => x !== name) });
 
   const addWeight = () => {
     const kg = parseFloat(newKg);
     if (isNaN(kg)) return;
-    const today = new Date().toISOString().slice(0, 10);
-    setBodyweights([...bodyweights, { date: today, kg, waist: parseFloat(newWaist) || 0 }]);
+    setBodyweights([...bodyweights, { date: new Date().toISOString().slice(0, 10), kg, waist: parseFloat(newWaist) || 0 }]);
     setProfile({ ...profile, weight: kg });
-    setNewWaist("");
-    setStatus(`Kilo güncellendi: ${kg} kg`);
+    setNewWaist(""); setStatus(`Kilo güncellendi: ${kg} kg`);
   };
 
   const testAI = async () => {
@@ -30,25 +37,22 @@ export default function SettingsTab({ profile, setProfile, bodyweights, setBodyw
   const enableAuto = async () => {
     const res = await requestAllPermissions();
     await scheduleDailyCheckins(profile.checkinTime, profile.nightPrepTime);
-    setStatus(`İzinler → Bildirim: ${res.notifications ? "OK" : "Red"}, Konum: ${res.location ? "OK" : "Red"}. Alarmlar kuruldu.`);
+    setStatus(`Bildirim: ${res.notifications ? "OK" : "Red"}, Konum: ${res.location ? "OK" : "Red"}. Alarmlar kuruldu.`);
   };
 
   const testGeo = async () => {
     try {
       const g = await checkGymProximity(profile);
-      setStatus(`TRAIN HUB uzaklık: ${g.distance}m (${g.inside ? "İÇERİDESİN - Sessiz Mod" : "Dışarıdasın"})`);
+      setStatus(`TRAIN HUB uzaklık: ${g.distance}m (${g.inside ? "İÇERİDESİN" : "Dışarıdasın"})`);
     } catch (e) { setStatus(`Konum hatası: ${e.message}`); }
   };
 
   const onImport = (e) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
+    const f = e.target.files?.[0]; if (!f) return;
     const reader = new FileReader();
     reader.onload = () => {
-      try {
-        importBackup(JSON.parse(reader.result));
-        setStatus("Yedek başarıyla yüklendi!");
-      } catch { setStatus("Geçersiz JSON dosyası."); }
+      try { importBackup(JSON.parse(reader.result)); setStatus("Yedek yüklendi!"); }
+      catch { setStatus("Geçersiz JSON."); }
     };
     reader.readAsText(f);
   };
@@ -57,12 +61,27 @@ export default function SettingsTab({ profile, setProfile, bodyweights, setBodyw
     <div className="space-y-4 pb-24">
       {status && <div className="glass-lime rounded-2xl p-3 text-xs text-lime">{status}</div>}
 
+      <div className="glass rounded-3xl p-4 space-y-2.5">
+        <h3 className="font-bold text-sm flex items-center gap-2"><Pill className="w-4 h-4 text-violet-400" /> Takviyelerim (Ana Sayfada Çıkar)</h3>
+        <div className="flex gap-2">
+          <input value={suppInput} onChange={(e) => setSuppInput(e.target.value)} placeholder="Örn: D3+K2, Magnezyum, Omega-3" className="flex-1 bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
+          <button onClick={addSupp} className="px-3 bg-lime text-oled rounded-xl font-bold"><Plus className="w-4 h-4" /></button>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {supps.map((s) => (
+            <span key={s} className="text-xs bg-card2 border border-white/10 px-2.5 py-1 rounded-xl flex items-center gap-1.5">
+              {s} <button onClick={() => delSupp(s)} className="text-rose-400"><Trash2 className="w-3 h-3" /></button>
+            </span>
+          ))}
+        </div>
+      </div>
+
       <div className="glass rounded-3xl p-4 space-y-3">
         <h3 className="font-bold text-sm flex items-center gap-2"><KeyRound className="w-4 h-4 text-lime" /> PT AI (Gemini API)</h3>
         <input type="password" value={profile.apiKey} onChange={(e) => setProfile({ ...profile, apiKey: e.target.value })} placeholder="Google AI Studio API Anahtarı" className="w-full bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
         <div className="grid grid-cols-2 gap-2">
-          <input value={profile.aiModel} onChange={(e) => setProfile({ ...profile, aiModel: e.target.value })} className="bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" placeholder="Ana model" />
-          <input value={profile.aiFallbackModel} onChange={(e) => setProfile({ ...profile, aiFallbackModel: e.target.value })} className="bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" placeholder="Yedek model" />
+          <input value={profile.aiModel} onChange={(e) => setProfile({ ...profile, aiModel: e.target.value })} className="bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
+          <input value={profile.aiFallbackModel} onChange={(e) => setProfile({ ...profile, aiFallbackModel: e.target.value })} className="bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
         </div>
         <button onClick={testAI} className="w-full bg-lime/20 border border-lime/40 text-lime font-semibold py-2 rounded-xl text-xs">API Bağlantısını Test Et</button>
       </div>
@@ -70,7 +89,7 @@ export default function SettingsTab({ profile, setProfile, bodyweights, setBodyw
       <div className="glass rounded-3xl p-4 space-y-3">
         <h3 className="font-bold text-sm flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-sky-400" /> Otomasyon & TRAIN HUB GYM</h3>
         <div className="grid grid-cols-2 gap-2 text-xs">
-          <label className="space-y-1"><span className="text-slate-400">Check-in Alarm</span><input type="time" value={profile.checkinTime} onChange={(e) => setProfile({ ...profile, checkinTime: e.target.value })} className="w-full bg-oled border border-white/10 rounded-xl px-2 py-1.5" /></label>
+          <label className="space-y-1"><span className="text-slate-400">Check-in</span><input type="time" value={profile.checkinTime} onChange={(e) => setProfile({ ...profile, checkinTime: e.target.value })} className="w-full bg-oled border border-white/10 rounded-xl px-2 py-1.5" /></label>
           <label className="space-y-1"><span className="text-slate-400">Gece Hazırlık</span><input type="time" value={profile.nightPrepTime} onChange={(e) => setProfile({ ...profile, nightPrepTime: e.target.value })} className="w-full bg-oled border border-white/10 rounded-xl px-2 py-1.5" /></label>
         </div>
         <div className="grid grid-cols-2 gap-2">
@@ -82,33 +101,31 @@ export default function SettingsTab({ profile, setProfile, bodyweights, setBodyw
 
       <div className="glass rounded-3xl p-4 space-y-3">
         <h3 className="font-bold text-sm flex items-center gap-2"><Scale className="w-4 h-4 text-amber-400" /> Kilo & Deload</h3>
-        <div className="h-36">
+        <div className="h-32">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={bodyweights}>
-              <XAxis dataKey="date" tick={{ fontSize: 10, fill: "#94a3b8" }} hide />
-              <YAxis domain={["dataMin - 1", "dataMax + 1"]} tick={{ fontSize: 10, fill: "#94a3b8" }} width={28} />
+              <XAxis dataKey="date" hide /><YAxis domain={["dataMin - 1", "dataMax + 1"]} tick={{ fontSize: 10, fill: "#94a3b8" }} width={28} />
               <Tooltip contentStyle={{ background: "#121722", border: "1px solid #334155", fontSize: 12 }} />
               <Line type="monotone" dataKey="kg" stroke="#A3E635" strokeWidth={2.5} dot={{ r: 3 }} />
             </LineChart>
           </ResponsiveContainer>
         </div>
         <div className="grid grid-cols-12 gap-2">
-          <input type="number" value={newKg} onChange={(e) => setNewKg(e.target.value)} className="col-span-4 bg-oled border border-white/10 rounded-xl px-2 py-2 text-xs text-center" placeholder="kg" />
+          <input type="number" value={newKg} onChange={(e) => setNewKg(e.target.value)} className="col-span-4 bg-oled border border-white/10 rounded-xl px-2 py-2 text-xs text-center" />
           <input type="number" value={newWaist} onChange={(e) => setNewWaist(e.target.value)} className="col-span-4 bg-oled border border-white/10 rounded-xl px-2 py-2 text-xs text-center" placeholder="bel cm" />
           <button onClick={addWeight} className="col-span-4 bg-lime text-oled font-bold rounded-xl text-xs">Kaydet</button>
         </div>
         <label className="flex items-center justify-between text-xs pt-1">
-          <span>Deload Haftası (%70 ağırlık öner)</span>
+          <span>Deload Haftası (%70)</span>
           <input type="checkbox" checked={profile.deloadMode} onChange={(e) => setProfile({ ...profile, deloadMode: e.target.checked })} className="accent-lime w-4 h-4" />
         </label>
-        <input value={profile.injuryNote} onChange={(e) => setProfile({ ...profile, injuryNote: e.target.value })} placeholder="Ağrı/sakatlık notu (PT AI okur)" className="w-full bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
+        <input value={profile.injuryNote} onChange={(e) => setProfile({ ...profile, injuryNote: e.target.value })} placeholder="Ağrı/sakatlık notu" className="w-full bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
       </div>
 
       <div className="glass rounded-3xl p-4 grid grid-cols-2 gap-2">
         <button onClick={exportBackup} className="bg-card2 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"><Download className="w-4 h-4 text-lime" /> JSON Yedek Al</button>
         <label className="bg-card2 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
-          <Upload className="w-4 h-4 text-sky-400" /> JSON Yükle
-          <input type="file" accept=".json" onChange={onImport} className="hidden" />
+          <Upload className="w-4 h-4 text-sky-400" /> JSON Yükle<input type="file" accept=".json" onChange={onImport} className="hidden" />
         </label>
       </div>
     </div>
