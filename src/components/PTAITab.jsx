@@ -44,14 +44,46 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
     if (!act) return [];
     const logs = [];
     const next = { ...dailyLog };
-    if (Array.isArray(act.addFoods) && act.addFoods.length) {
-      const cleaned = act.addFoods.map((f) => ({
-        name: f.name || "Yemek", kcal: Number(f.kcal) || 0, protein: Number(f.protein) || 0,
-        carb: Number(f.carb) || 0, fat: Number(f.fat) || 0, fiber: Number(f.fiber) || 0,
-      }));
-      next.extraFoods = [...(next.extraFoods || []), ...cleaned];
-      logs.push(...cleaned.map((f) => `+${f.name} (${f.kcal} kcal, ${f.protein}g P)`));
+    const cleanFood = (f) => ({
+      name: f.name || "Yemek",
+      kcal: Number(f.kcal) || 0,
+      protein: Number(f.protein) || 0,
+      carb: Number(f.carb) || 0,
+      fat: Number(f.fat) || 0,
+      fiber: Number(f.fiber) || 0,
+    });
+
+    if (act.clearExtraFoods === true) {
+      next.extraFoods = [];
+      logs.push("Eklenen tüm yemekler temizlendi");
     }
+
+    if (Array.isArray(act.replaceExtraFoods)) {
+      const cleaned = act.replaceExtraFoods.map(cleanFood);
+      next.extraFoods = cleaned;
+      logs.push(
+        cleaned.length
+          ? `Yemekler güncellendi (${cleaned.map((f) => f.name).join(", ")})`
+          : "Eklenen yemekler sıfırlandı"
+      );
+    } else {
+      if (Array.isArray(act.removeFoodNames) && act.removeFoodNames.length) {
+        const terms = act.removeFoodNames.map((t) => String(t).toLowerCase().trim()).filter(Boolean);
+        const before = (next.extraFoods || []).length;
+        next.extraFoods = (next.extraFoods || []).filter(
+          (f) => !terms.some((t) => (f.name || "").toLowerCase().includes(t))
+        );
+        const removed = before - next.extraFoods.length;
+        if (removed > 0) logs.push(`${removed} yemek çıkarıldı`);
+      }
+
+      if (Array.isArray(act.addFoods) && act.addFoods.length) {
+        const cleaned = act.addFoods.map(cleanFood);
+        next.extraFoods = [...(next.extraFoods || []), ...cleaned];
+        logs.push(...cleaned.map((f) => `+${f.name} (${f.kcal} kcal, ${f.protein}g P)`));
+      }
+    }
+
     if (Array.isArray(act.replaceMeals) && act.replaceMeals.length) {
       next.customMeals = act.replaceMeals;
       next.checkedMeals = [];

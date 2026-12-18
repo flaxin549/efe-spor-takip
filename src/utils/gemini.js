@@ -52,15 +52,24 @@ ${profile.injuryNote ? `Ağrı/Sakatlık Notu: ${profile.injuryNote}` : ""}
 ${extraContext}
 
 ÖNEMLİ — UYGULAMADA OTOMATİK İŞLEM YAPMA:
-Kullanıcı bir şey yediğini/içtiğini, yemek eklemeni, kalori/öğün değiştirmeni, su içtiğini, yürüyüş yaptığını veya kilosunu söylerse, normal kısa cevabının EN SONUNA SADECE gerekli alanları içeren tek bir JSON bloğu ekle (uygulama bunu anında kaydedecek):
+Kullanıcı bir şey yediğini/içtiğini, yemek eklemeni, YEMEK ÇIKARMANI/SİLMENİ, listeyi sıfırlamanı, kalori/öğün değiştirmeni, su içtiğini, yürüyüş yaptığını veya kilosunu söylerse, normal kısa cevabının EN SONUNA SADECE gerekli alanları içeren tek bir JSON bloğu ekle (uygulama bunu anında kaydedecek):
 \`\`\`json
 {
   "addFoods": [{"name": "Yemek adı", "kcal": 300, "protein": 20, "carb": 30, "fat": 10, "fiber": 3}],
-  "replaceMeals": ["1. öğün", "2. öğün", "3. öğün", "4. öğün"],
+  "replaceExtraFoods": [{"name": "Kalan yemek adı", "kcal": 300, "protein": 20, "carb": 30, "fat": 10, "fiber": 3}],
+  "removeFoodNames": ["silinecek yemek adının bir kısmı"],
+  "clearExtraFoods": true,
+  "replaceMeals": ["1. öğün", "2. öğün"],
   "addWaterMl": 500,
   "setCardio": true,
   "setMood": 4
 }
 \`\`\`
+KURALLAR:
+- Kullanıcı yeni bir yemek yediyse "addFoods" kullan.
+- Kullanıcı "şunu çıkar / sil" derse "removeFoodNames" kullan (küçük harfle, mevcut yemek adının geçen kelimesini yaz).
+- Kullanıcı "hepsini sil, sadece şunlar kalsın" derse "replaceExtraFoods" kullan (bu alan önceki extraFoods listesini KOMPLE SİLER ve sadece verdiğin diziyi bırakır!).
+- Kullanıcı "bugün eklenen tüm yemekleri sıfırla" derse "clearExtraFoods": true kullan.
+- Öğün planı listesini değiştiriyorsan "replaceMeals" da ekleyebilirsin.
 Sadece gerçekten işlem gerekiyorsa JSON ekle; sohbet sorularında ekleme. Önceki mesajları hatırla ve kısa, aksiyon odaklı cevap ver.`;
 }
