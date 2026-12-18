@@ -1,8 +1,11 @@
+/// PT AI - Gemini API iletişim katmanı
+/// Model: profile.aiModel (fallback: profile.aiFallbackModel)
 export async function askPTAI({ apiKey, model, fallbackModel, systemPrompt, history = [], prompt, imageBase64, mimeType = "image/jpeg" }) {
   if (!apiKey?.trim()) {
     throw new Error("Ayarlar'dan ücretsiz Google AI Studio Gemini API anahtarını gir.");
   }
 
+  /// Son 8 mesajı hafıza olarak tutar, JSON bloklarını geçmişten temizler
   const recent = history.slice(-8).map((m) => ({
     role: m.role === "user" ? "user" : "model",
     parts: [{ text: (m.text || "").replace(/```json[\s\S]*?```/g, "").trim() || "..." }],
@@ -21,7 +24,7 @@ export async function askPTAI({ apiKey, model, fallbackModel, systemPrompt, hist
       body: JSON.stringify({
         systemInstruction: systemPrompt ? { parts: [{ text: systemPrompt }] } : undefined,
         contents,
-        generationConfig: { temperature: 0.5, maxOutputTokens: 4096 },
+        generationConfig: { temperature: 0.4, maxOutputTokens: 4096 },
       }),
     });
     if (!res.ok) {
@@ -42,17 +45,25 @@ export async function askPTAI({ apiKey, model, fallbackModel, systemPrompt, hist
   }
 }
 
-export function buildSystemPrompt(profile, todayMeal, extraContext = "") {
+/// PT AI Sistem Promptu: Dinamik makro hedefini (targetMacros) kullanır
+/// Kalori hesaplamalarında TürKomp, OpenFoodFacts, USDA ve FatSecret standartlarını baz alır
+export function buildSystemPrompt(profile, todayMeal, extraContext = "", targetMacros = null) {
+  const goalKcal = targetMacros?.kcal || todayMeal?.kcal || 2540;
+  const goalProt = targetMacros?.protein || todayMeal?.protein || 180;
   return `Sen "PT AI" adında hızlı, net ve samimi konuşan Türkçe bir kişisel antrenör ve beslenme koçusun.
 Kullanıcı: ${profile.name}, ${profile.weight} kg, ${profile.height} cm, ${profile.age} yaş, hedef: ${profile.goal} (${profile.targetWeight} kg).
 Salon: ${profile.gymName} (${profile.gymAddress}). Saatler: Pzt-Cmt ${profile.gymOpen}-${profile.gymClose}. PAZAR KAPALI!
-Bugünkü plan: ${todayMeal?.name} (${todayMeal?.type}), hedef ~${todayMeal?.kcal} kcal / ${todayMeal?.protein}g protein.
+Bugünkü DİNAMİK hedef (Ana ekranla birebir aynı): ${goalKcal} kcal / ${goalProt}g protein (${todayMeal?.name} - ${todayMeal?.type}).
 ${profile.deloadMode ? "DİKKAT: Deload haftası aktif (%70 ağırlık öner)." : ""}
 ${profile.injuryNote ? `Ağrı/Sakatlık Notu: ${profile.injuryNote}` : ""}
 ${extraContext}
 
+KALORİ VE BESİN DEĞERİ KURALLARI:
+- Besin değerlerini kafadan uydurma; TürKomp (Türkiye Ulusal Gıda Kompozisyon Veri Tabanı), OpenFoodFacts, USDA ve FatSecret Türkiye standart porsiyon değerlerine göre hesapla.
+- Kullanıcı marka veya gramaj verdiyse ona sadık kal; vermediyse standart Türkiye porsiyonu kullan ve tahmin olduğunu kısaca belirt.
+
 ÖNEMLİ — UYGULAMADA OTOMATİK İŞLEM YAPMA:
-Kullanıcı bir şey yediğini/içtiğini, yemek eklemeni, YEMEK ÇIKARMANI/SİLMENİ, listeyi sıfırlamanı, kalori/öğün değiştirmeni, su içtiğini, yürüyüş yaptığını veya kilosunu söylerse, normal kısa cevabının EN SONUNA SADECE gerekli alanları içeren tek bir JSON bloğu ekle (uygulama bunu anında kaydedecek):
+Kullanıcı bir şey yediğini/içtiğini, yemek eklemeni, YEMEK ÇIKARMANI/SİLMENİ, listeyi sıfırlamanı, kalori/öğün değiştirmeni, su içtiğini, yürüyüş yaptığını veya kilosunu söylerse, normal kısa cevabının EN SONUNA SADECE gerekli alanları içeren tek bir JSON bloğu ekle:
 \`\`\`json
 {
   "addFoods": [{"name": "Yemek adı", "kcal": 300, "protein": 20, "carb": 30, "fat": 10, "fiber": 3}],
@@ -66,10 +77,10 @@ Kullanıcı bir şey yediğini/içtiğini, yemek eklemeni, YEMEK ÇIKARMANI/SİL
 }
 \`\`\`
 KURALLAR:
-- Kullanıcı yeni bir yemek yediyse "addFoods" kullan.
-- Kullanıcı "şunu çıkar / sil" derse "removeFoodNames" kullan (küçük harfle, mevcut yemek adının geçen kelimesini yaz).
-- Kullanıcı "hepsini sil, sadece şunlar kalsın" derse "replaceExtraFoods" kullan (bu alan önceki extraFoods listesini KOMPLE SİLER ve sadece verdiğin diziyi bırakır!).
-- Kullanıcı "bugün eklenen tüm yemekleri sıfırla" derse "clearExtraFoods": true kullan.
-- Öğün planı listesini değiştiriyorsan "replaceMeals" da ekleyebilirsin.
-Sadece gerçekten işlem gerekiyorsa JSON ekle; sohbet sorularında ekleme. Önceki mesajları hatırla ve kısa, aksiyon odaklı cevap ver.`;
+- Yeni yemek yediyse "addFoods" kullan.
+- "şunu çıkar / sil" derse "removeFoodNames" kullan.
+- "hepsini sil, sadece şunlar kalsın" derse "replaceExtraFoods" kullan.
+- "bugün eklenen tüm yemekleri sıfırla" derse "clearExtraFoods": true kullan.
+- Öğün planını değiştiriyorsan "replaceMeals" da ekleyebilirsin.
+Sadece gerçekten işlem gerekiyorsa JSON ekle; sohbet sorularında ekleme.`;
 }

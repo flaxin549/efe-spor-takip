@@ -1,7 +1,9 @@
 import { useState, useRef, useEffect } from "react";
 import { Send, Camera, Sparkles, Loader2, Trash2, CheckCircle2 } from "lucide-react";
 import { askPTAI, buildSystemPrompt } from "../utils/gemini";
+import { calcMacros } from "../utils/storage";
 
+/// Hızlı sohbet butonları
 const QUICK = [
   "2 haşlanmış yumurta ve 1 dilim ekmek yedim, ekle",
   "500 ml su içtim, ekle",
@@ -9,19 +11,21 @@ const QUICK = [
   "Bugün +400 kcal fazla yedim, nasıl dengeleyim?",
 ];
 
+/// AI yanıtı içindeki ```json ... ``` bloğunu ayıklar
 function extractActions(text) {
   const m = text.match(/```json\s*([\s\S]*?)```/);
   if (!m) return null;
   try { return JSON.parse(m[1]); } catch { return null; }
 }
 
+/// PT AI Sekmesi: Ana ekranla aynı calcMacros hedefini kullanır
 export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, market, messages, setMessages }) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [aiStep, setAiStep] = useState("Düşünüyor...");
   useEffect(() => {
     if (!loading) return;
-    const steps = ["Düşünüyor...", "Program & makro analiz ediliyor...", "Kalori & liste güncelleniyor..."];
+    const steps = ["Düşünüyor...", "TürKomp & makro analiz ediliyor...", "Kalori & liste güncelleniyor..."];
     let i = 0; setAiStep(steps[0]);
     const iv = setInterval(() => { i = (i + 1) % steps.length; setAiStep(steps[i]); }, 1400);
     return () => clearInterval(iv);
@@ -40,6 +44,7 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
     reader.readAsDataURL(file);
   };
 
+  /// AI aksiyonlarını dailyLog üzerine uygular (ekleme, çıkarma, sıfırlama)
   const applyActions = (act) => {
     if (!act) return [];
     const logs = [];
@@ -114,11 +119,12 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
     setInput("");
     setLoading(true);
     try {
-      const extraNow = (dailyLog.extraFoods || []).map((f) => `${f.name} (${f.kcal} kcal)`).join(", ") || "yok";
+      const targetMacros = calcMacros(profile, todayPlan?.type === "Antrenman");
+      const extraNow = (dailyLog.extraFoods || []).map((f) => `${f.name} (${f.kcal} kcal, ${f.protein}g P)`).join(", ") || "yok";
       const extra = `Bugünkü uyku/ruh hali: ${dailyLog.mood || "-"}/5. Su: ${dailyLog.water || 0}ml. Bugün eklenen yemekler: ${extraNow}. Güncel BİM fiyatları: ${market.map((m) => `${m.name}: ${m.price}TL`).join(", ")}.`;
       const reply = await askPTAI({
         apiKey: profile.apiKey, model: profile.aiModel, fallbackModel: profile.aiFallbackModel,
-        systemPrompt: buildSystemPrompt(profile, todayPlan, extra),
+        systemPrompt: buildSystemPrompt(profile, todayPlan, extra, targetMacros),
         history: messages, prompt: userMsg.text, imageBase64: imgBase64,
       });
       const actions = extractActions(reply);
@@ -136,7 +142,7 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <div className="w-9 h-9 rounded-2xl bg-lime/20 border border-lime/40 flex items-center justify-center text-lime"><Sparkles className="w-5 h-5" /></div>
-          <div><h2 className="font-bold text-base">PT AI v3</h2><p className="text-[11px] text-slate-400">Hafızalı • Yemek/Su/Kalori otomatik</p></div>
+          <div><h2 className="font-bold text-base">PT AI v3</h2><p className="text-[11px] text-slate-400">Hafızalı • Dinamik hedef • TürKomp</p></div>
         </div>
         <button onClick={() => setMessages([{ role: "ai", text: "Hafıza temizlendi Efe! Ne yedin veya bugün ne yapalım?" }])} className="p-2 rounded-xl bg-card2 text-slate-400"><Trash2 className="w-4 h-4" /></button>
       </div>

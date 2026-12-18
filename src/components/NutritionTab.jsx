@@ -1,8 +1,26 @@
-import { useState } from "react";
-import { CheckCircle2, Plus, ShoppingCart, TrendingUp, Utensils, Trash2, Copy, Barcode, Loader2 } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import { CheckCircle2, Plus, ShoppingCart, TrendingUp, Utensils, Trash2, Copy, Barcode, Loader2, Camera, X } from "lucide-react";
 import { RECIPES, RULES } from "../data/nutritionData";
 import { lookupBarcode } from "../utils/proHelpers";
 
+/// Barkod okunduğunda kısa "tik" sesi çalar
+function playTik() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = 1100;
+    gain.gain.value = 0.25;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.08);
+    navigator.vibrate?.(80);
+  } catch {}
+}
+
+/// Beslenme Sekmesi: Öğünler, Manuel + Kameralı Barkod Okuyucu, BİM Fiyat & Stok
 export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market, setMarket, onCopyYesterday }) {
   const [sub, setSub] = useState("meals");
   const [foodName, setFoodName] = useState("");
@@ -10,8 +28,86 @@ export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market,
   const [foodProt, setFoodProt] = useState("");
   const [barcode, setBarcode] = useState("");
   const [bcLoading, setBcLoading] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [pendingProduct, setPendingProduct] = useState(null);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const scanTimerRef = useRef(null);
 
   const mealsList = dailyLog.customMeals?.length ? dailyLog.customMeals : todayPlan.meals;
+
+  const stopCamera = () => {
+    if (scanTimerRef.current) clearInterval(scanTimerRef.current);
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    setScanning(false);
+  };
+
+  useEffect(() => () => stopCamera(), []);
+
+  /// Kamera açar ve BarcodeDetector API ile barkod tarar
+  const startScan = async () => {
+    if (!("BarcodeDetector" in window)) {
+      alert("Cihaz tarayıcısı canlı barkod okuyucuyu desteklemiyor. Barkod numarasını elle girip Ara'ya basabilirsin.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      streamRef.current = stream;
+      setScanning(true);
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play();
+        }
+      }, 100);
+      const detector = new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] });
+      scanTimerRef.current = setInterval(async () => {
+        if (!videoRef.current || videoRef.current.readyState < 2) return;
+        try {
+          const codes = await detector.detect(videoRef.current);
+          if (codes.length > 0) {
+            const code = codes[0].rawValue;
+            playTik();
+            stopCamera();
+            setBarcode(code);
+            await fetchProductForConfirm(code);
+          }
+        } catch {}
+      }, 350);
+    } catch {
+      alert("Kamera izni verilmedi.");
+      stopCamera();
+    }
+  };
+
+  const fetchProductForConfirm = async (code) => {
+    setBcLoading(true);
+    try {
+      const p = await lookupBarcode(code);
+      if (p) setPendingProduct(p);
+      else alert("Bu barkod OpenFoodFacts'te bulunamadı.");
+    } catch {
+      alert("Bağlantı hatası.");
+    } finally {
+      setBcLoading(false);
+    }
+  };
+
+  const confirmPending = (yes) => {
+    if (yes && pendingProduct) {
+      const item = {
+        name: `${pendingProduct.name} (100g)`,
+        kcal: pendingProduct.kcal,
+        protein: pendingProduct.protein,
+        carb: pendingProduct.carb,
+        fat: pendingProduct.fat,
+        fiber: pendingProduct.fiber,
+      };
+      setDailyLog({ ...dailyLog, extraFoods: [...(dailyLog.extraFoods || []), item] });
+    }
+    setPendingProduct(null);
+  };
 
   const toggleMeal = (i) => {
     const arr = dailyLog.checkedMeals || [];
@@ -31,21 +127,7 @@ export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market,
 
   const searchBarcode = async () => {
     if (!barcode.trim()) return;
-    setBcLoading(true);
-    try {
-      const p = await lookupBarcode(barcode);
-      if (p) {
-        setFoodName(p.name + " (100g)");
-        setFoodKcal(String(p.kcal));
-        setFoodProt(String(p.protein));
-      } else {
-        alert("Barkod bulunamadı.");
-      }
-    } catch {
-      alert("Bağlantı hatası.");
-    } finally {
-      setBcLoading(false);
-    }
+    await fetchProductForConfirm(barcode);
   };
 
   const updatePrice = (id, val) => {
@@ -71,6 +153,32 @@ export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market,
         ))}
       </div>
 
+      {/* Kamera Barkod Tarayıcı Modal */}
+      {scanning && (
+        <div className="glass-lime rounded-3xl p-3 space-y-2">
+          <div className="flex justify-between items-center text-xs font-bold text-lime">
+            <span>Barkodu kameraya tut...</span>
+            <button onClick={stopCamera} className="p-1 text-rose-400"><X className="w-4 h-4" /></button>
+          </div>
+          <video ref={videoRef} playsInline muted className="w-full h-48 object-cover rounded-2xl bg-black" />
+        </div>
+      )}
+
+      {/* Barkod Evet/Hayır Onay Kartı */}
+      {pendingProduct && (
+        <div className="glass-lime rounded-3xl p-4 space-y-3 border border-lime/50">
+          <p className="text-xs font-bold text-lime">Ürün bulundu! Ekleyeyim mi?</p>
+          <div className="bg-oled/70 rounded-2xl p-3 text-xs space-y-1">
+            <p className="font-bold text-sm">{pendingProduct.name}</p>
+            <p className="text-slate-300">100g: <b>{pendingProduct.kcal} kcal</b> • {pendingProduct.protein}g P • {pendingProduct.carb}g K • {pendingProduct.fat}g Y</p>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={() => confirmPending(true)} className="bg-lime text-oled font-extrabold py-2.5 rounded-xl text-xs">Evet, Ekle</button>
+            <button onClick={() => confirmPending(false)} className="bg-rose-500/20 text-rose-300 border border-rose-400/30 font-bold py-2.5 rounded-xl text-xs">Hayır</button>
+          </div>
+        </div>
+      )}
+
       {sub === "meals" && (
         <div className="space-y-3">
           <div className="glass rounded-3xl p-4 space-y-2.5">
@@ -94,7 +202,10 @@ export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market,
           <div className="glass rounded-3xl p-4 space-y-2.5">
             <h3 className="font-bold text-sm">Ekstra / KYK Yemek & Barkod</h3>
             <div className="flex gap-2">
-              <input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barkod no (100g değerleri)" className="flex-1 bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
+              <button onClick={startScan} className="px-3 bg-lime/20 text-lime border border-lime/40 rounded-xl text-xs font-bold flex items-center gap-1 shrink-0">
+                <Camera className="w-4 h-4" /> Tara
+              </button>
+              <input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barkod no" className="flex-1 bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
               <button onClick={searchBarcode} disabled={bcLoading} className="px-3 bg-sky-500/20 text-sky-300 border border-sky-400/30 rounded-xl text-xs font-bold flex items-center gap-1">
                 {bcLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Barcode className="w-4 h-4" />} Ara
               </button>
