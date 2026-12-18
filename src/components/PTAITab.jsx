@@ -1,21 +1,18 @@
-import { useState, useRef } from "react";
-import { Send, Camera, Sparkles, Loader2, Trash2, Check } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import { Send, Camera, Sparkles, Loader2, Trash2, CheckCircle2 } from "lucide-react";
 import { askPTAI, buildSystemPrompt } from "../utils/gemini";
 
 const QUICK = [
-  "Bugün çok yorgunum, programı hafiflet",
-  "Bugünün öğün listesini yeniden düzenle",
+  "2 haşlanmış yumurta ve 1 dilim ekmek yedim, ekle",
+  "500 ml su içtim, ekle",
+  "Bugün yorgunum, öğün ve idmanı hafiflet",
   "Bugün +400 kcal fazla yedim, nasıl dengeleyim?",
-  "BİM'de en ucuz protein hangisi?",
 ];
 
-function extractMeals(text) {
+function extractActions(text) {
   const m = text.match(/```json\s*([\s\S]*?)```/);
   if (!m) return null;
-  try {
-    const obj = JSON.parse(m[1]);
-    return Array.isArray(obj.meals) ? obj.meals : null;
-  } catch { return null; }
+  try { return JSON.parse(m[1]); } catch { return null; }
 }
 
 export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, market, messages, setMessages }) {
@@ -24,69 +21,105 @@ export default function PTAITab({ profile, todayPlan, dailyLog, setDailyLog, mar
   const [imgPreview, setImgPreview] = useState(null);
   const [imgBase64, setImgBase64] = useState(null);
   const fileRef = useRef();
+  const endRef = useRef();
+
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, loading]);
 
   const onFile = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const file = e.target.files?.[0]; if (!file) return;
     const reader = new FileReader();
     reader.onload = () => { setImgPreview(reader.result); setImgBase64(reader.result.split(",")[1]); };
     reader.readAsDataURL(file);
   };
 
+  const applyActions = (act) => {
+    if (!act) return [];
+    const logs = [];
+    const next = { ...dailyLog };
+    if (Array.isArray(act.addFoods) && act.addFoods.length) {
+      const cleaned = act.addFoods.map((f) => ({
+        name: f.name || "Yemek", kcal: Number(f.kcal) || 0, protein: Number(f.protein) || 0,
+        carb: Number(f.carb) || 0, fat: Number(f.fat) || 0, fiber: Number(f.fiber) || 0,
+      }));
+      next.extraFoods = [...(next.extraFoods || []), ...cleaned];
+      logs.push(...cleaned.map((f) => `+${f.name} (${f.kcal} kcal, ${f.protein}g P)`));
+    }
+    if (Array.isArray(act.replaceMeals) && act.replaceMeals.length) {
+      next.customMeals = act.replaceMeals;
+      next.checkedMeals = [];
+      logs.push("Bugünün öğün listesi güncellendi");
+    }
+    if (Number(act.addWaterMl) > 0) {
+      next.water = (next.water || 0) + Number(act.addWaterMl);
+      logs.push(`+${act.addWaterMl} ml su eklendi`);
+    }
+    if (typeof act.setCardio === "boolean") {
+      next.cardio = act.setCardio;
+      logs.push(act.setCardio ? "Yürüyüş işaretlendi (+180 kcal)" : "Yürüyüş kaldırıldı");
+    }
+    if (Number(act.setMood) >= 1 && Number(act.setMood) <= 5) {
+      next.mood = Number(act.setMood);
+      logs.push(`Ruh hali: ${act.setMood}/5`);
+    }
+    if (logs.length) setDailyLog(next);
+    return logs;
+  };
+
   const send = async (textOverride) => {
     const prompt = (textOverride ?? input).trim();
     if (!prompt && !imgBase64) return;
-    const userMsg = { role: "user", text: prompt || "Bu fotoğrafı analiz et." };
+    const userMsg = { role: "user", text: prompt || "Bu fotoğrafı analiz et ve yemekse ekle." };
     const nextMsgs = [...messages, userMsg];
     setMessages(nextMsgs);
     setInput("");
     setLoading(true);
     try {
-      const extra = `Bugünkü uyku/ruh hali: ${dailyLog.mood || "-"}/5. Mevcut BİM fiyatları: ${market.map((m) => `${m.name}: ${m.price}TL`).join(", ")}.
-Eğer kullanıcı bugünün öğün listesini değiştirmeni veya yeniden planlamanı isterse, cevabının EN SONUNA şu formatta JSON bloğu ekle:
-\`\`\`json
-{"meals": ["1. öğün özeti", "2. öğün özeti", "3. öğün özeti", "4. öğün özeti"]}
-\`\`\``;
+      const extraNow = (dailyLog.extraFoods || []).map((f) => `${f.name} (${f.kcal} kcal)`).join(", ") || "yok";
+      const extra = `Bugünkü uyku/ruh hali: ${dailyLog.mood || "-"}/5. Su: ${dailyLog.water || 0}ml. Bugün eklenen yemekler: ${extraNow}. Güncel BİM fiyatları: ${market.map((m) => `${m.name}: ${m.price}TL`).join(", ")}.`;
       const reply = await askPTAI({
         apiKey: profile.apiKey, model: profile.aiModel, fallbackModel: profile.aiFallbackModel,
-        systemPrompt: buildSystemPrompt(profile, todayPlan, extra), prompt: userMsg.text, imageBase64: imgBase64,
+        systemPrompt: buildSystemPrompt(profile, todayPlan, extra),
+        history: messages, prompt: userMsg.text, imageBase64: imgBase64,
       });
-      setMessages([...nextMsgs, { role: "ai", text: reply, meals: extractMeals(reply) }]);
+      const actions = extractActions(reply);
+      const applied = applyActions(actions);
+      const cleanText = reply.replace(/```json[\s\S]*?```/g, "").trim();
+      setMessages([...nextMsgs, { role: "ai", text: cleanText, applied }]);
       setImgPreview(null); setImgBase64(null);
     } catch (err) {
       setMessages([...nextMsgs, { role: "ai", text: `⚠️ ${err.message}` }]);
     } finally { setLoading(false); }
   };
 
-  const applyMeals = (meals) => {
-    setDailyLog({ ...dailyLog, customMeals: meals, checkedMeals: [] });
-    setMessages([...messages, { role: "ai", text: "✓ Bugünün öğün listesi Ana Sayfa'da güncellendi!" }]);
-  };
-
   return (
-    <div className="flex flex-col h-[calc(100vh-145px)]">
+    <div className="flex flex-col h-[calc(100vh-140px)]">
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <div className="w-9 h-9 rounded-2xl bg-lime/20 border border-lime/40 flex items-center justify-center text-lime"><Sparkles className="w-5 h-5" /></div>
-          <div><h2 className="font-bold text-base">PT AI</h2><p className="text-[11px] text-slate-400">{profile.aiModel} • Listeni günceller</p></div>
+          <div><h2 className="font-bold text-base">PT AI v3</h2><p className="text-[11px] text-slate-400">Hafızalı • Yemek/Su/Kalori otomatik</p></div>
         </div>
-        <button onClick={() => setMessages([{ role: "ai", text: "Selam Efe! Bugün enerji nasıl? Öğünlerini değiştirmemi istersen yaz, direkt listene uygulayayım." }])} className="p-2 rounded-xl bg-card2 text-slate-400"><Trash2 className="w-4 h-4" /></button>
+        <button onClick={() => setMessages([{ role: "ai", text: "Hafıza temizlendi Efe! Ne yedin veya bugün ne yapalım?" }])} className="p-2 rounded-xl bg-card2 text-slate-400"><Trash2 className="w-4 h-4" /></button>
       </div>
 
       <div className="flex-1 overflow-y-auto space-y-3 pr-1 pb-2">
         {messages.map((m, i) => (
           <div key={i} className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}>
             <div className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${m.role === "user" ? "bg-lime text-oled font-medium" : "glass text-slate-100"}`}>
-              {m.text.replace(/```json[\s\S]*?```/g, "").trim()}
+              {m.text}
             </div>
-            {m.meals && (
-              <button onClick={() => applyMeals(m.meals)} className="mt-1.5 text-xs font-bold bg-lime text-oled px-3 py-1.5 rounded-xl flex items-center gap-1">
-                <Check className="w-3.5 h-3.5" /> Bugünün Öğün Listesine Uygula
-              </button>
+            {m.applied?.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {m.applied.map((a, idx) => (
+                  <span key={idx} className="text-[10px] font-bold bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" /> {a}
+                  </span>
+                ))}
+              </div>
             )}
           </div>
         ))}
         {loading && <div className="flex items-center gap-2 text-xs text-lime px-2"><Loader2 className="w-4 h-4 animate-spin" /> PT AI düşünüyor...</div>}
+        <div ref={endRef} />
       </div>
 
       <div className="flex gap-1.5 overflow-x-auto py-2">
@@ -103,7 +136,7 @@ Eğer kullanıcı bugünün öğün listesini değiştirmeni veya yeniden planla
       <div className="flex gap-2 pt-1 pb-2">
         <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={onFile} className="hidden" />
         <button onClick={() => fileRef.current?.click()} className="p-3 rounded-2xl bg-card2 border border-white/10 text-sky-400"><Camera className="w-5 h-5" /></button>
-        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} placeholder="PT AI'ye yaz..." className="flex-1 bg-card border border-white/10 rounded-2xl px-4 text-sm outline-none focus:border-lime/50" />
+        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} placeholder="Örn: 2 yumurta yedim, ekle..." className="flex-1 bg-card border border-white/10 rounded-2xl px-4 text-sm outline-none focus:border-lime/50" />
         <button onClick={() => send()} disabled={loading} className="p-3 rounded-2xl bg-lime text-oled font-bold disabled:opacity-50"><Send className="w-5 h-5" /></button>
       </div>
     </div>
