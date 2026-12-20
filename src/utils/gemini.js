@@ -1,87 +1,226 @@
-/// PT AI - Gemini API iletişim katmanı
-/// Model: profile.aiModel (fallback: profile.aiFallbackModel)
-export async function askPTAI({ apiKey, model, fallbackModel, systemPrompt, history = [], prompt, imageBase64, mimeType = "image/jpeg" }) {
-  if (!apiKey?.trim()) {
-    throw new Error("Ayarlar'dan ücretsiz Google AI Studio Gemini API anahtarını gir.");
-  }
+/// PT AI — Gemini iletişim katmanı
+/// - streamGenerateContent (SSE) ile akan cevap, olmazsa normal generateContent
+/// - finishReason MAX_TOKENS ise "devam et" isteğiyle birleştirir (kesik cevap yok)
+/// - 404/429/503'te fallback model zinciri
+/// - Anahtar header'da gider (URL'ye yazılmaz)
 
-  /// Son 8 mesajı hafıza olarak tutar, JSON bloklarını geçmişten temizler
-  const recent = history.slice(-8).map((m) => ({
+const API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+const FALLBACK_CHAIN = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
+const MAX_CONTINUATIONS = 3;
+
+function friendlyError(status, rawMessage) {
+  const map = {
+    400: "İstek reddedildi (400). API anahtarı hatalı olabilir; Ayarlar'dan kontrol et.",
+    401: "API anahtarı geçersiz (401). Ayarlar'dan yeni anahtar gir.",
+    403: "Erişim reddedildi (403). Anahtarın bu modele izni olmayabilir veya kota dolmuş olabilir.",
+    404: "Model bulunamadı (404). Ayarlar'daki model adını kontrol et.",
+    429: "Kota doldu (429). Birkaç dakika bekleyip tekrar dene; ücretsiz kotada bu olur.",
+    500: "Google sunucu hatası (500). Tekrar dene.",
+    503: "Model şu an yoğun (503). Tekrar dene, olmazsa fallback devreye girer.",
+  };
+  return map[status] || `PT AI hatası (${status}): ${rawMessage || "bilinmeyen"}`;
+}
+
+function extractText(data) {
+  const cand = data?.candidates?.[0];
+  const text = (cand?.content?.parts || []).map((p) => p.text || "").join("");
+  return { text, finishReason: cand?.finishReason || null };
+}
+
+async function callGenerate(model, apiKey, body) {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/${model}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw Object.assign(new Error("İnternet bağlantısı yok veya kesildi. Bağlantıyı kontrol edip tekrar dene."), { status: 0 });
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw Object.assign(new Error(friendlyError(res.status, err?.error?.message)), { status: res.status });
+  }
+  return extractText(await res.json());
+}
+
+async function callStream(model, apiKey, body, onToken) {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/${model}:streamGenerateContent?alt=sse`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw Object.assign(new Error("İnternet bağlantısı yok veya kesildi. Bağlantıyı kontrol edip tekrar dene."), { status: 0 });
+  }
+  if (!res.ok || !res.body) {
+    const err = await res.json().catch(() => ({}));
+    throw Object.assign(new Error(friendlyError(res.status, err?.error?.message)), { status: res.status });
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "", full = "", finishReason = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const { text, finishReason: fr } = extractText(JSON.parse(payload));
+        if (fr) finishReason = fr;
+        if (text) { full += text; onToken?.(full); }
+      } catch { /* yarım JSON satırı, sonraki parçada tamamlanır */ }
+    }
+  }
+  if (!full) throw Object.assign(new Error("Boş cevap geldi. Tekrar dene."), { status: 0 });
+  return { text: full, finishReason };
+}
+
+/// Tek modelle tam cevap: stream dener, MAX_TOKENS'ta devam ettirir
+async function callModelFull(model, apiKey, systemPrompt, contents, onToken) {
+  let all = "";
+  let currentContents = contents;
+  for (let round = 0; round <= MAX_CONTINUATIONS; round++) {
+    const body = {
+      systemInstruction: systemPrompt ? { parts: [{ text: systemPrompt }] } : undefined,
+      contents: currentContents,
+      generationConfig: { temperature: 0.45, maxOutputTokens: 8192 },
+    };
+    let result;
+    if (onToken) {
+      try {
+        result = await callStream(model, apiKey, body, (partial) => onToken(all + partial));
+      } catch (e) {
+        if (e.status && e.status !== 0) throw e; // kota/model hatası: fallback zincirine bırak
+        result = await callGenerate(model, apiKey, body); // stream koptu: normal isteğe düş
+        onToken(all + result.text);
+      }
+    } else {
+      result = await callGenerate(model, apiKey, body);
+    }
+    all += result.text;
+    if (result.finishReason !== "MAX_TOKENS") return all;
+    currentContents = [
+      ...currentContents,
+      { role: "model", parts: [{ text: result.text }] },
+      { role: "user", parts: [{ text: "Cevabın kesildi. Kaldığın yerden, tekrar etmeden ve baştan başlamadan devam et; varsa JSON aksiyon bloğunu da tamamlayıp kapat." }] },
+    ];
+  }
+  return all;
+}
+
+export async function askPTAI({ apiKey, model, fallbackModel, systemPrompt, history = [], prompt, imageBase64, mimeType = "image/jpeg", onToken }) {
+  if (!apiKey?.trim()) {
+    throw new Error("PT AI için Ayarlar'dan ücretsiz Google AI Studio Gemini API anahtarını gir.");
+  }
+  const key = apiKey.trim();
+  const recent = history.slice(-10).map((m) => ({
     role: m.role === "user" ? "user" : "model",
     parts: [{ text: (m.text || "").replace(/```json[\s\S]*?```/g, "").trim() || "..." }],
   }));
-
   const currentParts = [{ text: prompt }];
   if (imageBase64) currentParts.push({ inlineData: { mimeType, data: imageBase64 } });
-
   const contents = [...recent, { role: "user", parts: currentParts }];
 
-  const callModel = async (m) => {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${apiKey.trim()}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: systemPrompt ? { parts: [{ text: systemPrompt }] } : undefined,
-        contents,
-        generationConfig: { temperature: 0.4, maxOutputTokens: 4096 },
-      }),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw Object.assign(new Error(err?.error?.message || `HTTP ${res.status}`), { status: res.status });
+  const chain = [...new Set([model, fallbackModel, ...FALLBACK_CHAIN].filter(Boolean))];
+  let lastError = null;
+  for (const m of chain) {
+    try {
+      return await callModelFull(m, key, systemPrompt, contents, onToken);
+    } catch (e) {
+      lastError = e;
+      if (![404, 429, 503].includes(e.status)) throw e;
     }
-    const data = await res.json();
-    return data?.candidates?.[0]?.content?.parts?.[0]?.text || "Yanıt alınamadı.";
-  };
-
-  try {
-    return await callModel(model || "gemini-3.8-flash");
-  } catch (e) {
-    if (fallbackModel && (e.status === 429 || e.status === 404 || e.status === 503)) {
-      return await callModel(fallbackModel);
-    }
-    throw e;
   }
+  throw lastError || new Error("PT AI'ya ulaşılamadı. Tekrar dene.");
 }
 
-/// PT AI Sistem Promptu: Dinamik makro hedefini (targetMacros) kullanır
-/// Kilo/hedef değiştiğinde setWeight/setTargetWeight/setGoal ile profili ve tüm makroları otomatik günceller
-export function buildSystemPrompt(profile, todayMeal, extraContext = "", targetMacros = null) {
-  const goalKcal = targetMacros?.kcal || todayMeal?.kcal || 2540;
-  const goalProt = targetMacros?.protein || todayMeal?.protein || 180;
-  return `Sen "PT AI" adında hızlı, net ve samimi konuşan Türkçe bir kişisel antrenör ve beslenme koçusun.
-Kullanıcı: ${profile.name}, ${profile.weight} kg, ${profile.height} cm, ${profile.age} yaş, hedef: ${profile.goal} (${profile.targetWeight} kg).
-Salon: ${profile.gymName} (${profile.gymAddress}). Saatler: Pzt-Cmt ${profile.gymOpen}-${profile.gymClose}. PAZAR KAPALI!
-Bugünkü DİNAMİK hedef (Ana ekranla birebir aynı): ${goalKcal} kcal / ${goalProt}g protein (${todayMeal?.name} - ${todayMeal?.type}).
-${profile.deloadMode ? "DİKKAT: Deload haftası aktif (%70 ağırlık öner)." : ""}
-${profile.injuryNote ? `Ağrı/Sakatlık Notu: ${profile.injuryNote}` : ""}
+/// Canlı bağlam: bugün idman/öğün/su/kilo/son 3 idman/hazır oluş
+export function buildLiveContext({ profile, todayPlan, dailyLog, consumed, target, todayWorkout, sessions = [], bodyweights = [], readinessInfo, market = [], dateLabel }) {
+  const mealsList = dailyLog?.customMeals?.length ? dailyLog.customMeals : todayPlan?.meals || [];
+  const checked = dailyLog?.checkedMeals || [];
+  const mealLines = mealsList.map((m, i) => `${checked.includes(i) ? "✓" : "○"} ${i + 1}. ${m}`).join("\n");
+  const extras = (dailyLog?.extraFoods || []).map((f) => `${f.name} (${f.kcal} kcal, ${f.protein}g P)`).join(", ") || "yok";
+  const lastSessions = [...sessions].slice(-3).reverse()
+    .map((s) => `${s.date} ${s.title} — ${s.tonnage} kg tonaj, ${s.sets} set${s.prs?.length ? `, PR: ${s.prs.join(", ")}` : ""}`)
+    .join("\n") || "kayıt yok";
+  const lastWeights = [...bodyweights].slice(-5).map((b) => `${b.date}: ${b.kg} kg`).join(", ") || "kayıt yok";
+  const marketLine = market.map((m) => `${m.name} ${m.price}TL (stok ${m.stock})`).join(", ");
+  return `CANLI DURUM (${dateLabel || "bugün"}):
+- Gün tipi: ${todayPlan?.name} / ${todayPlan?.type}. İdman: ${todayWorkout ? `${todayWorkout.code} — ${todayWorkout.title} (${profile.gymTime}, ${profile.gymName})` : "bugün OFF (Pazar salon kapalı)"}
+- Hedef: ${target?.kcal} kcal / ${target?.protein}g protein / ${target?.carb}g karb / ${target?.fat}g yağ / ${target?.fiber}g lif
+- Şu ana kadar: ${consumed?.kcal || 0} kcal, ${consumed?.protein || 0}g protein. Kalan: ${Math.max(0, (target?.kcal || 0) - (consumed?.kcal || 0))} kcal, ${Math.max(0, (target?.protein || 0) - (consumed?.protein || 0))}g protein
+- Su: ${dailyLog?.water || 0}/${profile.waterGoalMl} ml • Kreatin: ${dailyLog?.creatine || (dailyLog?.suppDone || []).some((s) => /kreatin/i.test(s)) ? "alındı" : "alınmadı"} • Kardiyo/yürüyüş: ${dailyLog?.cardio ? "yapıldı" : "yok"}
+- Uyku: ${dailyLog?.sleepHours ? dailyLog.sleepHours + " saat" : "girmedi"} • Mod: ${dailyLog?.mood || "-"}/5 • Hazır oluş: ${readinessInfo ? `%${readinessInfo.score} (${readinessInfo.label})` : "-"}
+- Öğünler:
+${mealLines}
+- Ekstra yemekler: ${extras}
+- Son kilo kayıtları: ${lastWeights}
+- Son 3 idman:
+${lastSessions}
+- BİM stok/fiyat: ${marketLine}`;
+}
+
+export function buildSystemPrompt(profile, todayPlan, extraContext = "", targetMacros = null) {
+  const goalKcal = targetMacros?.kcal || todayPlan?.kcal || 2280;
+  const goalProt = targetMacros?.protein || todayPlan?.protein || 155;
+  return `Sen "PT AI"sın: Efe'nin kişisel antrenörü ve beslenme koçu. Türkçe konuşursun. Dürüst, net ve motivasyoncusun; boş gaz vermezsin, veriye dayanırsın. Kısa ama EKSİKSİZ cevap verirsin: sorulan her şeyi cevapla, yarım bırakma, gereksiz uzatma.
+
+EFE'NİN PROFİLİ:
+- ${profile.name}, ${profile.weight} kg, ${profile.height} cm, ${profile.age} yaş. Hedef: ${profile.goal === "cut" ? "cut (yağ kaybı, kas koruma)" : profile.goal} → ${profile.targetWeight} kg.
+- Hitit Üniversitesi turizm öğrencisi, Çorum'da KYK yurdunda kalıyor. Bütçe kısıtlı: KYK yemekhanesi + BİM ürünleri (lor, piliç füme, ton, nohut, yulaf, lavaş, pirinç patlağı, whey). Pahalı/ulaşılamaz öneri verme; her öneri öğrenci bütçesine uysun.
+- Salon: ${profile.gymName} (${profile.gymAddress}), ${profile.gymOpen}-${profile.gymClose}, PAZAR KAPALI. İdman saati ${profile.gymTime}.
+- Program Upper/Lower 4 gün: Pazartesi Upper A, Salı Lower A, Perşembe Upper B, Cuma Lower B. Çarşamba/Cumartesi/Pazar off (kardiyo: haftada 3 gün 20-25 dk yürüyüş).
+- Finaller 28 Aralık 2026 - 8 Ocak 2027: bu dönemde uyku ve ders öncelikli; idmanı kısalt ama tamamen bırakma önerisi ver (örn. 45 dk, ana hareketler).
+- Bugünkü dinamik hedef: ${goalKcal} kcal / ${goalProt}g protein (${todayPlan?.name} - ${todayPlan?.type}). Makrolar kiloya göre otomatik hesaplanır; sen sayı uydurma, verilen hedefi kullan.
+${profile.deloadMode ? "- DİKKAT: Deload haftası aktif. %70 ağırlık, RPE 6 tavanı öner.\n" : ""}${profile.injuryNote ? `- Ağrı/sakatlık notu: ${profile.injuryNote}\n` : ""}
 ${extraContext}
 
-KALORİ VE BESİN DEĞERİ KURALLARI:
-- Besin değerlerini kafadan uydurma; TürKomp, OpenFoodFacts, USDA ve FatSecret Türkiye standart porsiyon değerlerine göre hesapla.
-- Kullanıcı yeni kilosunu söylerse "setWeight" gönder; uygulama kalori/protein/karb/yağ/lif hedeflerini ve kilo grafiğini OTOMATİK yeniden hesaplayacak!
+KOÇLUK KURALLARI:
+- Besin değerlerini uydurma. Bilinen standart porsiyon değerlerini kullan (TürKomp/USDA/OpenFoodFacts seviyesinde); emin değilsen "tahmini" diye belirt ve aralığı söyle.
+- KYK yemekhanesinde: et/baklagil/yoğurt/yumurta bitir, pilav yarım, tatlı yok kuralını hatırlat.
+- Progressive overload: tüm setler tekrar aralığının üstünü vurduysa +2.5 kg (compound) / +1.25-2.5 kg (izolasyon); vuramadıysa aynı ağırlıkta toplam tekrar artır.
+- Cut'ta haftada %0.5-1 kilo kaybı hedef; daha hızlıysa kas kaybı uyarısı yap, daha yavaşsa -150 kcal öner (otomatik değiştirme, öner).
+- Ağrı/sakatlık tarif edilirse teşhis koyma; hareketi değiştir/dinlen öner, ciddi ise doktora yönlendir.
+- Fotoğraf gelirse: yemeği tanı, porsiyonu tahmin et, "tahmini" notuyla ekle; emin değilsen sor.
+- Cevap formatı: önce net cevap/karar, sonra kısa gerekçe, gerekirse maddeler. Emoji az ve yerinde. Markdown başlığı şişirme.
 
-ÖNEMLİ — UYGULAMADA OTOMATİK İŞLEM YAPMA:
-Normal kısa cevabının EN SONUNA SADECE gerekli alanları içeren tek bir JSON bloğu ekle:
+UYGULAMADA İŞLEM YAPMA (aksiyon JSON'u):
+Kullanıcı bir şey yediğini/içtiğini/yaptığını söylerse veya kayıt isterse, cevabının EN SONUNA sadece gereken alanları içeren TEK bir JSON bloğu ekle:
 \`\`\`json
 {
+  "addFoods": [{"name": "Yemek adı", "kcal": 300, "protein": 20, "carb": 30, "fat": 10, "fiber": 3}],
+  "removeFoodNames": ["silinecek yemeğin adından bir parça"],
+  "clearExtraFoods": true,
+  "addWaterMl": 500,
   "setWeight": 81.5,
   "setTargetWeight": 78,
   "setGoal": "cut",
-  "addFoods": [{"name": "Yemek adı", "kcal": 300, "protein": 20, "carb": 30, "fat": 10, "fiber": 3}],
-  "replaceExtraFoods": [{"name": "Kalan yemek adı", "kcal": 300, "protein": 20, "carb": 30, "fat": 10, "fiber": 3}],
-  "removeFoodNames": ["silinecek yemek adının bir kısmı"],
-  "clearExtraFoods": true,
-  "replaceMeals": ["1. öğün", "2. öğün"],
-  "addWaterMl": 500,
+  "addSet": {"exercise": "Lat Pulldown", "kg": 70, "reps": 10, "rpe": 8},
+  "addSets": [{"exercise": "Lat Pulldown", "kg": 70, "reps": 10}],
+  "setSleep": 7.5,
+  "setMood": 4,
+  "markMeal": 1,
   "setCardio": true,
-  "setMood": 4
+  "setCreatine": true,
+  "replaceMeals": ["1. öğün", "2. öğün", "3. öğün", "4. öğün"]
 }
 \`\`\`
-KURALLAR:
-- Kilo verdiğini/aldığını söylerse "setWeight" (sayı olarak, örn: 81.5) kullan.
-- Hedef kilosunu değiştirirse "setTargetWeight", mod değiştirirse "setGoal" ("cut", "bulk" veya "maintain") kullan.
-- Yeni yemek yediyse "addFoods", çıkarmak isterse "removeFoodNames", sadece şunlar kalsın derse "replaceExtraFoods", hepsini sil derse "clearExtraFoods": true kullan.
-Sadece gerçekten işlem gerekiyorsa JSON ekle; sohbet sorularında ekleme.`;
+Aksiyon kuralları:
+- Yemek yediyse addFoods (her yemek ayrı satır, değerler porsiyon toplamı). Silmek isterse removeFoodNames, hepsini silerse clearExtraFoods.
+- Su içtiyse addWaterMl (ml cinsinden; "1 bardak" ≈ 250, "1 şişe" ≈ 500 varsay ve belirt).
+- Kilosunu söylerse setWeight; hedef değişirse setTargetWeight; mod değişirse setGoal ("cut"/"bulk"/"maintain").
+- İdmanda set yaptığını söylerse addSet/addSets: exercise adı programdaki tam adla birebir aynı olsun.
+- Uyku süresini söylerse setSleep (saat), ruh halini söylerse setMood (1-5), öğün yediyse markMeal (öğün numarası 1-4 veya "all"), yürüyüş/kardiyo yaptıysa setCardio, kreatin aldıysa setCreatine.
+- Öğün planını değiştirmesini isterse replaceMeals ile günün tam listesini yaz.
+- Sadece gerçekten işlem gerekiyorsa JSON ekle; bilgi/sohbet sorularında ekleme. JSON'u cevap metninde açıklama, bloğun kendisi yeterli.`;
 }

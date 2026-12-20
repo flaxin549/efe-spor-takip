@@ -1,14 +1,20 @@
 import { useState, useRef, useEffect } from "react";
-import { Send, Camera, Sparkles, Loader2, Trash2, CheckCircle2, Mic, MicOff, Volume2, VolumeX } from "lucide-react";
-import { askPTAI, buildSystemPrompt } from "../utils/gemini";
+import {
+  Send, Camera, Sparkles, Loader2, Trash2, CheckCircle2, Mic, MicOff,
+  Volume2, VolumeX, X, BarChart3, RotateCcw, AlertTriangle,
+} from "lucide-react";
+import { askPTAI, buildSystemPrompt, buildLiveContext } from "../utils/gemini";
 import { calcMacros, localDateKey } from "../utils/storage";
+import { consumedTotals, readiness, programDayForDate, weightTrend } from "../utils/machine";
 import { listenOnce, speak, stopSpeaking, sttSupported, ttsSupported } from "../utils/speech";
 
 const QUICK = [
   "2 haşlanmış yumurta ve 1 dilim ekmek yedim, ekle",
   "500 ml su içtim, ekle",
-  "Bugün yorgunum, öğün ve idmanı hafiflet",
-  "Kilo verdim, güncel kilomu ve hedeflerimi güncelle",
+  "Bugün ne kadar proteinim kaldı, en ucuz nasıl kapatırım?",
+  "Yorgunum, bugünkü idmanı hafiflet",
+  "KYK akşam yemeğinde ne seçeyim?",
+  "Finaller yaklaşıyor, idman + ders planı yap",
 ];
 
 function extractActions(text) {
@@ -16,67 +22,66 @@ function extractActions(text) {
   if (!m) return null;
   try { return JSON.parse(m[1]); } catch { return null; }
 }
+function stripForDisplay(text) {
+  return text
+    .replace(/```json[\s\S]*?(```|$)/g, "")
+    .replace(/\*\*/g, "")
+    .trim();
+}
 
-/// PT AI Sekmesi: Yemek/su/kardiyo yanında setWeight, setTargetWeight ve setGoal ile tüm hedefleri otomatik günceller
-export default function PTAITab({ profile, setProfile, bodyweights, setBodyweights, todayPlan, dailyLog, setDailyLog, market, messages, setMessages }) {
+export default function PTAITab({
+  profile, setProfile, bodyweights, setBodyweights, todayPlan, dailyLog, setDailyLog,
+  market, messages, setMessages, program, history, setHistory, completedSessions, dailyLogs, dateKey,
+}) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [aiStep, setAiStep] = useState("Düşünüyor...");
-  useEffect(() => {
-    if (!loading) return;
-    const steps = ["Düşünüyor...", "TürKomp & makro analiz ediliyor...", "Kalori & hedefler güncelleniyor..."];
-    let i = 0; setAiStep(steps[0]);
-    const iv = setInterval(() => { i = (i + 1) % steps.length; setAiStep(steps[i]); }, 1400);
-    return () => clearInterval(iv);
-  }, [loading]);
+  const [streamText, setStreamText] = useState("");
   const [imgPreview, setImgPreview] = useState(null);
+  const [imgBase64, setImgBase64] = useState(null);
   const [listening, setListening] = useState(false);
   const [voiceReply, setVoiceReply] = useState(false);
-  const [imgBase64, setImgBase64] = useState(null);
+  const [lastFailed, setLastFailed] = useState(null);
   const fileRef = useRef();
   const endRef = useRef();
+  const inputRef = useRef();
 
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, loading]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, loading, streamText]);
 
   const onFile = (e) => {
-    const file = e.target.files?.[0]; if (!file) return;
+    const file = e.target.files?.[0];
+    if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => { setImgPreview(reader.result); setImgBase64(reader.result.split(",")[1]); };
+    reader.onload = () => { setImgPreview(reader.result); setImgBase64(String(reader.result).split(",")[1]); };
     reader.readAsDataURL(file);
+    e.target.value = "";
   };
 
-  /// AI aksiyonlarını hem dailyLog hem profile/bodyweights üzerine uygular
+  /// AI aksiyonlarını dailyLog + profile + bodyweights + history üzerine uygular
   const applyActions = (act) => {
-    if (!act) return [];
+    if (!act || typeof act !== "object") return [];
     const logs = [];
     const next = { ...dailyLog };
     let nextProfile = { ...profile };
     let profileChanged = false;
-
+    let dailyChanged = false;
     const cleanFood = (f) => ({
-      name: f.name || "Yemek",
-      kcal: Number(f.kcal) || 0,
-      protein: Number(f.protein) || 0,
-      carb: Number(f.carb) || 0,
-      fat: Number(f.fat) || 0,
-      fiber: Number(f.fiber) || 0,
+      name: String(f.name || "Yemek").slice(0, 80),
+      kcal: Math.round(Number(f.kcal) || 0), protein: Math.round(Number(f.protein) || 0),
+      carb: Math.round(Number(f.carb) || 0), fat: Math.round(Number(f.fat) || 0), fiber: Math.round(Number(f.fiber) || 0),
     });
 
-    /// Kilo, hedef kilo ve mod güncelleme -> calcMacros otomatik yeniden hesaplar
     if (Number(act.setWeight) > 30 && Number(act.setWeight) < 250) {
       const w = Number(act.setWeight);
       nextProfile.weight = w;
       profileChanged = true;
       const today = localDateKey();
-      if (setBodyweights) {
-        const list = [...(bodyweights || [])];
-        const idx = list.findIndex((x) => x.date === today);
-        if (idx >= 0) list[idx] = { ...list[idx], kg: w };
-        else list.push({ date: today, kg: w, waist: 0 });
-        setBodyweights(list);
-      }
-      const newMacros = calcMacros(nextProfile, todayPlan?.type === "Antrenman");
-      logs.push(`Kilo: ${w} kg • Yeni hedef: ${newMacros.kcal} kcal / ${newMacros.protein}g P`);
+      const list = [...(bodyweights || [])];
+      const idx = list.findIndex((x) => x.date === today);
+      if (idx >= 0) list[idx] = { ...list[idx], kg: w };
+      else list.push({ date: today, kg: w, waist: 0 });
+      setBodyweights(list.sort((a, b) => a.date.localeCompare(b.date)));
+      const m = calcMacros(nextProfile, todayPlan?.type === "Antrenman");
+      logs.push(`Kilo: ${w} kg • yeni hedef ${m.kcal} kcal / ${m.protein}g P`);
     }
     if (Number(act.setTargetWeight) > 30 && Number(act.setTargetWeight) < 250) {
       nextProfile.targetWeight = Number(act.setTargetWeight);
@@ -86,140 +91,302 @@ export default function PTAITab({ profile, setProfile, bodyweights, setBodyweigh
     if (["cut", "bulk", "maintain"].includes(act.setGoal)) {
       nextProfile.goal = act.setGoal;
       profileChanged = true;
-      const newMacros = calcMacros(nextProfile, todayPlan?.type === "Antrenman");
-      logs.push(`Mod: ${act.setGoal.toUpperCase()} (${newMacros.kcal} kcal)`);
+      logs.push(`Mod: ${act.setGoal.toUpperCase()} (${calcMacros(nextProfile, todayPlan?.type === "Antrenman").kcal} kcal)`);
     }
-    if (profileChanged && setProfile) setProfile(nextProfile);
+    if (profileChanged) setProfile(nextProfile);
 
-    if (act.clearExtraFoods === true) {
-      next.extraFoods = [];
-      logs.push("Eklenen tüm yemekler temizlendi");
-    }
-
+    if (act.clearExtraFoods === true) { next.extraFoods = []; dailyChanged = true; logs.push("Eklenen yemekler temizlendi"); }
     if (Array.isArray(act.replaceExtraFoods)) {
-      const cleaned = act.replaceExtraFoods.map(cleanFood);
-      next.extraFoods = cleaned;
-      logs.push(cleaned.length ? `Yemekler güncellendi (${cleaned.map((f) => f.name).join(", ")})` : "Eklenen yemekler sıfırlandı");
+      next.extraFoods = act.replaceExtraFoods.map(cleanFood);
+      dailyChanged = true;
+      logs.push("Yemek listesi güncellendi");
     } else {
       if (Array.isArray(act.removeFoodNames) && act.removeFoodNames.length) {
-        const terms = act.removeFoodNames.map((t) => String(t).toLowerCase().trim()).filter(Boolean);
+        const terms = act.removeFoodNames.map((t) => String(t).toLocaleLowerCase("tr-TR").trim()).filter(Boolean);
         const before = (next.extraFoods || []).length;
-        next.extraFoods = (next.extraFoods || []).filter((f) => !terms.some((t) => (f.name || "").toLowerCase().includes(t)));
-        const removed = before - next.extraFoods.length;
-        if (removed > 0) logs.push(`${removed} yemek çıkarıldı`);
+        next.extraFoods = (next.extraFoods || []).filter(
+          (f) => !terms.some((t) => (f.name || "").toLocaleLowerCase("tr-TR").includes(t)));
+        if (before !== next.extraFoods.length) { dailyChanged = true; logs.push(`${before - next.extraFoods.length} yemek çıkarıldı`); }
       }
       if (Array.isArray(act.addFoods) && act.addFoods.length) {
         const cleaned = act.addFoods.map(cleanFood);
         next.extraFoods = [...(next.extraFoods || []), ...cleaned];
+        dailyChanged = true;
         logs.push(...cleaned.map((f) => `+${f.name} (${f.kcal} kcal, ${f.protein}g P)`));
       }
     }
-
     if (Array.isArray(act.replaceMeals) && act.replaceMeals.length) {
-      next.customMeals = act.replaceMeals;
+      next.customMeals = act.replaceMeals.map(String);
       next.checkedMeals = [];
-      logs.push("Bugünün öğün listesi güncellendi");
+      dailyChanged = true;
+      logs.push("Bugünün öğün planı güncellendi");
     }
-    if (Number(act.addWaterMl) > 0) {
-      next.water = (next.water || 0) + Number(act.addWaterMl);
-      logs.push(`+${act.addWaterMl} ml su eklendi`);
+    if (act.markMeal !== undefined && act.markMeal !== null) {
+      const mealsCount = (next.customMeals?.length ? next.customMeals : todayPlan.meals).length;
+      const current = new Set(next.checkedMeals || []);
+      if (act.markMeal === "all") {
+        for (let i = 0; i < mealsCount; i++) current.add(i);
+        logs.push("Tüm öğünler işaretlendi");
+      } else {
+        const idx = Number(act.markMeal) - 1;
+        if (idx >= 0 && idx < mealsCount) { current.add(idx); logs.push(`${idx + 1}. öğün işaretlendi`); }
+      }
+      next.checkedMeals = [...current].sort((a, b) => a - b);
+      dailyChanged = true;
     }
-    if (typeof act.setCardio === "boolean") {
-      next.cardio = act.setCardio;
-      logs.push(act.setCardio ? "Yürüyüş işaretlendi (+180 kcal)" : "Yürüyüş kaldırıldı");
+    if (Number(act.addWaterMl) !== 0 && !isNaN(Number(act.addWaterMl))) {
+      next.water = Math.min(8000, Math.max(0, (next.water || 0) + Number(act.addWaterMl)));
+      dailyChanged = true;
+      logs.push(`${Number(act.addWaterMl) > 0 ? "+" : ""}${act.addWaterMl} ml su (toplam ${(next.water / 1000).toFixed(2)}L)`);
+    }
+    if (Number(act.setSleep) > 0 && Number(act.setSleep) <= 16) {
+      next.sleepHours = Number(act.setSleep);
+      dailyChanged = true;
+      logs.push(`Uyku: ${act.setSleep} saat`);
     }
     if (Number(act.setMood) >= 1 && Number(act.setMood) <= 5) {
       next.mood = Number(act.setMood);
-      logs.push(`Ruh hali: ${act.setMood}/5`);
+      dailyChanged = true;
+      logs.push(`Mod: ${act.setMood}/5`);
     }
-    if (logs.some((l) => !l.startsWith("Kilo:") && !l.startsWith("Hedef kilo:") && !l.startsWith("Mod:"))) {
-      setDailyLog(next);
+    if (typeof act.setCardio === "boolean") {
+      next.cardio = act.setCardio;
+      dailyChanged = true;
+      logs.push(act.setCardio ? "Yürüyüş işaretlendi (+180 kcal)" : "Yürüyüş kaldırıldı");
     }
+    if (typeof act.setCreatine === "boolean") {
+      next.creatine = act.setCreatine;
+      const name = (profile.supplements || ["Kreatin (5g)"]).find((s) => /kreatin/i.test(s)) || "Kreatin (5g)";
+      const done = new Set(next.suppDone || []);
+      if (act.setCreatine) done.add(name); else done.delete(name);
+      next.suppDone = [...done];
+      dailyChanged = true;
+      logs.push(act.setCreatine ? "Kreatin işaretlendi" : "Kreatin kaldırıldı");
+    }
+
+    // İdman setleri → history
+    const setActions = [
+      ...(act.addSet ? [act.addSet] : []),
+      ...(Array.isArray(act.addSets) ? act.addSets : []),
+    ].filter((s) => s && s.exercise && Number(s.kg) > 0 && Number(s.reps ?? s.r) > 0);
+    if (setActions.length) {
+      const nextHist = { ...history };
+      const today = localDateKey();
+      setActions.forEach((s) => {
+        // Programdaki tam adı bul (birebir veya yakın eşleşme)
+        let name = String(s.exercise);
+        const allNames = (program || []).flatMap((d) => d.exercises.map((e) => e.name));
+        if (!allNames.includes(name)) {
+          const found = allNames.find((n) => n.toLocaleLowerCase("tr-TR").includes(name.toLocaleLowerCase("tr-TR"))
+            || name.toLocaleLowerCase("tr-TR").includes(n.toLocaleLowerCase("tr-TR")));
+          if (found) name = found;
+        }
+        const entry = { kg: Number(s.kg), r: Number(s.reps ?? s.r), ...(Number(s.rpe) ? { rpe: Number(s.rpe) } : {}) };
+        const list = [...(nextHist[name] || [])];
+        const idx = list.findIndex((h) => h.date === today);
+        if (idx >= 0) list[idx] = { ...list[idx], sets: [...list[idx].sets, entry] };
+        else list.push({ date: today, sets: [entry] });
+        nextHist[name] = list;
+        logs.push(`Set: ${name} ${entry.kg}kg × ${entry.r}`);
+      });
+      setHistory(nextHist);
+    }
+
+    if (dailyChanged) setDailyLog(next);
     return logs;
   };
 
-  const send = async (textOverride) => {
+  const buildContext = () => {
+    const target = calcMacros(profile, todayPlan?.type === "Antrenman");
+    const consumed = consumedTotals(dailyLog, todayPlan, target);
+    const ready = readiness({
+      dailyLog, sessions: completedSessions,
+      proteinPct: target.protein ? consumed.protein / target.protein : 0,
+      waterGoalMl: profile.waterGoalMl, dateKey,
+    });
+    return {
+      target,
+      context: buildLiveContext({
+        profile, todayPlan, dailyLog, consumed, target,
+        todayWorkout: programDayForDate(program, new Date(dateKey + "T12:00:00")),
+        sessions: completedSessions, bodyweights, readinessInfo: ready, market,
+        dateLabel: new Date(dateKey + "T12:00:00").toLocaleDateString("tr-TR", { day: "numeric", month: "long", weekday: "long" }),
+      }),
+    };
+  };
+
+  const send = async (textOverride, imageOverride) => {
     const prompt = (textOverride ?? input).trim();
-    if (!prompt && !imgBase64) return;
-    const userMsg = { role: "user", text: prompt || "Bu fotoğrafı analiz et ve yemekse ekle." };
+    const image = imageOverride !== undefined ? imageOverride : imgBase64;
+    if ((!prompt && !image) || loading) return;
+    const userMsg = { role: "user", text: prompt || "Bu fotoğrafı analiz et; yemekse porsiyonu tahmin edip ekle." };
     const nextMsgs = [...messages, userMsg];
     setMessages(nextMsgs);
     setInput("");
     setLoading(true);
+    setStreamText("");
+    setLastFailed(null);
     try {
-      const targetMacros = calcMacros(profile, todayPlan?.type === "Antrenman");
-      const extraNow = (dailyLog.extraFoods || []).map((f) => `${f.name} (${f.kcal} kcal, ${f.protein}g P)`).join(", ") || "yok";
-      const extra = `Bugünkü uyku/ruh hali: ${dailyLog.mood || "-"}/5. Su: ${dailyLog.water || 0}ml. Bugün eklenen yemekler: ${extraNow}. Güncel BİM fiyatları: ${market.map((m) => `${m.name}: ${m.price}TL`).join(", ")}.`;
+      const { target, context } = buildContext();
       const reply = await askPTAI({
         apiKey: profile.apiKey, model: profile.aiModel, fallbackModel: profile.aiFallbackModel,
-        systemPrompt: buildSystemPrompt(profile, todayPlan, extra, targetMacros),
-        history: messages, prompt: userMsg.text, imageBase64: imgBase64,
+        systemPrompt: buildSystemPrompt(profile, todayPlan, context, target),
+        history: messages, prompt: userMsg.text, imageBase64: image,
+        onToken: (partial) => setStreamText(stripForDisplay(partial)),
       });
-      const actions = extractActions(reply);
-      const applied = applyActions(actions);
-      const cleanText = reply.replace(/```json[\s\S]*?```/g, "").replace(/\*\*/g, "").trim();
+      const applied = applyActions(extractActions(reply));
+      const cleanText = stripForDisplay(reply) || "Kaydettim.";
       setMessages([...nextMsgs, { role: "ai", text: cleanText, applied }]);
       if (voiceReply) speak(cleanText);
-      setImgPreview(null); setImgBase64(null);
+      setImgPreview(null);
+      setImgBase64(null);
     } catch (err) {
-      setMessages([...nextMsgs, { role: "ai", text: `⚠️ ${err.message}` }]);
-    } finally { setLoading(false); }
+      setLastFailed({ prompt: userMsg.text, image });
+      setMessages([...nextMsgs, { role: "ai", text: err.message || "Bir hata oluştu.", error: true }]);
+    } finally {
+      setLoading(false);
+      setStreamText("");
+    }
+  };
+
+  const weeklyAnalysis = () => {
+    const lines = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(Date.now() - i * 86400000);
+      const k = localDateKey(d);
+      const log = dailyLogs[k];
+      const session = completedSessions.filter((s) => s.date === k);
+      lines.push(`${k} (${d.toLocaleDateString("tr-TR", { weekday: "short" })}): ${
+        log ? `öğün ${log.checkedMeals?.length || 0}/4, ekstra ${(log.extraFoods || []).reduce((s, f) => s + (f.kcal || 0), 0)} kcal, su ${log.water || 0}ml, uyku ${log.sleepHours || "-"}sa, mod ${log.mood || "-"}/5, yürüyüş ${log.cardio ? "var" : "yok"}` : "kayıt yok"
+      }${session.length ? ` | İDMAN: ${session.map((s) => `${s.title} ${s.tonnage}kg`).join(", ")}` : ""}`);
+    }
+    const trend = weightTrend(bodyweights, 21);
+    const prompt = `Haftalık analizimi yap. Son 7 gün verim:\n${lines.join("\n")}\nKilo: ${profile.weight} kg, hedef ${profile.targetWeight} kg, eğim ${trend.slopePerWeek !== null ? trend.slopePerWeek.toFixed(2) + " kg/hafta" : "yetersiz veri"}.\nŞunları net değerlendir: 1) İdman uyumu ve kaçırılan günler, 2) Protein/kalori uyumu, 3) Uyku-su düzeni, 4) Kilo gidişatı hedefe uygun mu, 5) Gelecek hafta için en önemli 3 düzeltme. Kısa ve dürüst ol.`;
+    send(prompt, null);
+  };
+
+  const toggleVoiceInput = () => {
+    if (listening) return;
+    setListening(true);
+    listenOnce({
+      onResult: (t) => { if (t.trim()) send(t, null); },
+      onError: (e) => setMessages((m) => [...m, { role: "ai", text: e, error: true }]),
+      onEnd: () => setListening(false),
+    });
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-140px)]">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <div className="w-9 h-9 rounded-2xl bg-lime/20 border border-lime/40 flex items-center justify-center text-lime"><Sparkles className="w-5 h-5" /></div>
-          <div><h2 className="font-bold text-base">PT AI v3 Final</h2><p className="text-[11px] text-slate-400">Hafızalı • Kilo/Makro oto • TürKomp</p></div>
+    <div className="flex flex-col h-[calc(100dvh-150px)] pb-1">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-11 h-11 rounded-2xl bg-lime text-oled flex items-center justify-center shadow-glow shrink-0">
+            <Sparkles size={21} />
+          </div>
+          <div className="min-w-0">
+            <h2 className="font-extrabold text-[16px] leading-tight">PT AI</h2>
+            <p className="text-[11px] text-slate-400 truncate">Program + makro + KYK/BİM bağlamı aktif</p>
+          </div>
         </div>
-        <button onClick={() => setMessages([{ role: "ai", text: "Hafıza temizlendi Efe! Ne yedin veya kilon değişti mi?" }])} className="p-2 rounded-xl bg-card2 text-slate-400"><Trash2 className="w-4 h-4" /></button>
+        <div className="flex gap-1.5 shrink-0">
+          <button onClick={weeklyAnalysis} disabled={loading}
+            className="min-h-[48px] px-3.5 rounded-2xl bg-sky-500/15 border border-sky-400/35 text-sky-300 text-xs font-extrabold flex items-center gap-1.5 press disabled:opacity-50">
+            <BarChart3 size={16} /> Haftalık Analiz
+          </button>
+          <button aria-label="Sohbeti temizle" onClick={() => setMessages([{ role: "ai", text: "Sıfırdan başlayalım Efe. Ne yedin, kilon değişti mi, bugün idman var mı?" }])}
+            className="min-w-[48px] min-h-[48px] rounded-2xl bg-card border border-line text-slate-400 flex items-center justify-center press">
+            <Trash2 size={18} />
+          </button>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto space-y-3 pr-1 pb-2">
+      {!profile.apiKey?.trim() && (
+        <div className="rounded-3xl border border-amber-400/35 bg-amber-400/[0.08] p-4 mb-3 text-[13px] leading-relaxed">
+          <p className="font-extrabold text-amber-300 flex items-center gap-2"><AlertTriangle size={17} /> API anahtarı yok</p>
+          <p className="text-slate-200 mt-1">PT AI için Ayarlar sekmesinden ücretsiz Google AI Studio Gemini anahtarını gir. Anahtar sadece bu cihazda saklanır, yedeğe girmez.</p>
+        </div>
+      )}
+
+      <div className="flex-1 overflow-y-auto space-y-3 pr-0.5 pb-2">
         {messages.map((m, i) => (
-          <div key={i} className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}>
-            <div className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${m.role === "user" ? "bg-lime text-oled font-medium" : "glass text-slate-100"}`}>
+          <div key={i} className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"} animate-fade-up`}>
+            <div className={`max-w-[90%] rounded-3xl px-4 py-3 text-[14px] whitespace-pre-wrap leading-relaxed ${
+              m.role === "user"
+                ? "bg-lime text-oled font-semibold rounded-br-lg"
+                : m.error
+                  ? "bg-rose-400/10 border border-rose-400/35 text-rose-200 rounded-bl-lg"
+                  : "card !rounded-3xl rounded-bl-lg text-slate-100"
+            }`}>
               {m.text}
             </div>
             {m.applied?.length > 0 && (
-              <div className="mt-1 flex flex-wrap gap-1">
+              <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[90%]">
                 {m.applied.map((a, idx) => (
-                  <span key={idx} className="text-[10px] font-bold bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3" /> {a}
+                  <span key={idx} className="text-[11px] font-bold bg-lime/12 border border-lime/35 text-lime px-2.5 py-1.5 rounded-full flex items-center gap-1">
+                    <CheckCircle2 size={12} /> {a}
                   </span>
                 ))}
               </div>
             )}
           </div>
         ))}
-        {loading && <div className="flex items-center gap-2 text-xs text-lime px-2"><Loader2 className="w-4 h-4 animate-spin" /> {aiStep}</div>}
+        {loading && (
+          <div className="flex flex-col items-start animate-fade-up">
+            <div className="card !rounded-3xl rounded-bl-lg px-4 py-3 max-w-[90%] text-[14px] leading-relaxed whitespace-pre-wrap">
+              {streamText
+                ? <span className="streaming-caret">{streamText}</span>
+                : <span className="flex items-center gap-2 text-lime font-semibold"><Loader2 size={16} className="animate-spin" /> Koç düşünüyor…</span>}
+            </div>
+          </div>
+        )}
+        {lastFailed && !loading && (
+          <button onClick={() => send(lastFailed.prompt, lastFailed.image)}
+            className="min-h-[48px] px-4 rounded-2xl bg-card2 border border-lime/40 text-lime text-sm font-extrabold flex items-center gap-2 press">
+            <RotateCcw size={16} /> Tekrar Dene
+          </button>
+        )}
         <div ref={endRef} />
       </div>
 
-      <div className="flex gap-1.5 overflow-x-auto py-2">
-        {QUICK.map((q) => <button key={q} onClick={() => send(q)} className="shrink-0 text-[11px] px-3 py-1.5 rounded-full bg-card2 border border-white/10 text-slate-300">{q}</button>)}
+      <div className="flex gap-1.5 overflow-x-auto no-scrollbar py-2 -mx-4 px-4">
+        {QUICK.map((q) => (
+          <button key={q} onClick={() => send(q, null)} disabled={loading} className="chip !min-h-[44px] disabled:opacity-50">{q}</button>
+        ))}
       </div>
 
       {imgPreview && (
-        <div className="relative w-20 h-20 mb-2">
-          <img src={imgPreview} className="w-full h-full object-cover rounded-xl border border-lime/40" />
-          <button onClick={() => { setImgPreview(null); setImgBase64(null); }} className="absolute -top-1 -right-1 bg-rose-500 text-white rounded-full w-5 h-5 text-xs">×</button>
+        <div className="relative w-20 h-20 mb-2 animate-pop">
+          <img src={imgPreview} alt="Gönderilecek fotoğraf" className="w-full h-full object-cover rounded-2xl border border-lime/50" />
+          <button aria-label="Fotoğrafı kaldır" onClick={() => { setImgPreview(null); setImgBase64(null); }}
+            className="absolute -top-2 -right-2 min-w-[32px] min-h-[32px] bg-rose-500 text-white rounded-full flex items-center justify-center press">
+            <X size={15} />
+          </button>
         </div>
       )}
 
-      <div className="flex gap-2 pt-1 pb-2">
-        <button onClick={() => {
-          if (listening) return;
-          setListening(true);
-          listenOnce({ onResult: (t) => { if (t.trim()) send(t); }, onError: (e) => setMessages((m) => [...m, { role: "ai", text: "⚠️ " + e }]), onEnd: () => setListening(false) });
-        }} disabled={!sttSupported()} title={sttSupported() ? "Sesli sor" : "Ses tanıma desteklenmiyor"} className={`p-3 rounded-2xl border border-white/10 disabled:opacity-40 ${listening ? "bg-rose-500 text-white animate-pulse" : "bg-card2 text-lime"}`}>{listening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}</button>
-        <button onClick={() => { const v = !voiceReply; setVoiceReply(v); if (!v) stopSpeaking(); }} disabled={!ttsSupported()} title="Sesli cevap" className={`p-3 rounded-2xl border border-white/10 disabled:opacity-40 ${voiceReply ? "bg-lime text-oled" : "bg-card2 text-slate-300"}`}>{voiceReply ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}</button>
+      <div className="flex gap-1.5 items-stretch pb-[max(env(safe-area-inset-bottom),4px)]">
+        <button aria-label="Sesli sor" onClick={toggleVoiceInput} disabled={!sttSupported()}
+          className={`min-w-[52px] min-h-[52px] rounded-2xl border flex items-center justify-center press disabled:opacity-35 ${listening ? "bg-rose-500 text-white border-rose-500 animate-pulse" : "bg-card border-line text-lime"}`}>
+          {listening ? <MicOff size={20} /> : <Mic size={20} />}
+        </button>
+        <button aria-label="Sesli cevap" onClick={() => { const v = !voiceReply; setVoiceReply(v); if (!v) stopSpeaking(); }} disabled={!ttsSupported()}
+          className={`min-w-[52px] min-h-[52px] rounded-2xl border flex items-center justify-center press disabled:opacity-35 ${voiceReply ? "bg-lime text-oled border-lime" : "bg-card border-line text-slate-400"}`}>
+          {voiceReply ? <Volume2 size={20} /> : <VolumeX size={20} />}
+        </button>
         <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={onFile} className="hidden" />
-        <button onClick={() => fileRef.current?.click()} className="p-3 rounded-2xl bg-card2 border border-white/10 text-sky-400"><Camera className="w-5 h-5" /></button>
-        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} placeholder="Örn: 80 kiloyum / 2 yumurta yedim..." className="flex-1 bg-card border border-white/10 rounded-2xl px-4 text-sm outline-none focus:border-lime/50" />
-        <button onClick={() => send()} disabled={loading} className="p-3 rounded-2xl bg-lime text-oled font-bold disabled:opacity-50"><Send className="w-5 h-5" /></button>
+        <button aria-label="Fotoğraf ekle" onClick={() => fileRef.current?.click()}
+          className="min-w-[52px] min-h-[52px] rounded-2xl bg-card border border-line text-sky-300 flex items-center justify-center press">
+          <Camera size={20} />
+        </button>
+        <input ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && send()}
+          placeholder="Örn: 81 kiloyum / 2 yumurta yedim…"
+          className="field flex-1 !min-h-[52px] !rounded-2xl min-w-0" />
+        <button aria-label="Gönder" onClick={() => send()} disabled={loading || (!input.trim() && !imgBase64)}
+          className="min-w-[52px] min-h-[52px] rounded-2xl bg-lime text-oled flex items-center justify-center shadow-glow press disabled:opacity-40">
+          {loading ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}
+        </button>
       </div>
+      <div className="h-[76px] shrink-0" />
     </div>
   );
 }

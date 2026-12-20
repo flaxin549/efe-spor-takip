@@ -1,165 +1,308 @@
-import { Droplets, CheckCircle2, Clock, Sparkles, Pill, Activity } from "lucide-react";
+import { useMemo } from "react";
+import {
+  Flame, Droplets, CheckCircle2, Clock, Sparkles, Pill, Moon, Footprints,
+  Dumbbell, TrendingDown, TrendingUp, Zap, ChevronRight,
+} from "lucide-react";
 import { calcMacros } from "../utils/storage";
-import { calcReadiness } from "../utils/proHelpers";
+import {
+  readiness, consumedTotals, streakCalc, programDayForDate, nextWorkout,
+  machineRecommendations, weightTrend, missedCompensation,
+} from "../utils/machine";
+import { Ring, Bar, SectionTitle, Sparkline, TONE } from "./ui";
 
-function Ring({ value, max, color, size = 64, stroke = 6, children }) {
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const pct = max > 0 ? Math.min(1, value / max) : 0;
-  return (
-    <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} stroke="rgba(148,163,184,0.16)" strokeWidth={stroke} fill="none" />
-        <circle cx={size / 2} cy={size / 2} r={r} stroke={color} strokeWidth={stroke} fill="none"
-          strokeDasharray={c} strokeDashoffset={c * (1 - pct)} strokeLinecap="round" className="transition-all duration-500" />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">{children}</div>
-    </div>
-  );
-}
+const MOODS = ["😖", "😕", "😐", "🙂", "🔥"];
+const SLEEPS = [5, 6, 6.5, 7, 7.5, 8, 9];
 
-export default function DashboardTab({ profile, todayPlan, dailyLog, setDailyLog, completedSessions, market = [], onGoWorkout, onGoPTAI }) {
+export default function DashboardTab({
+  profile, todayPlan, dailyLog, setDailyLog, completedSessions, bodyweights,
+  program, history, dailyLogs, dateKey, isToday, onGoTab,
+}) {
   const isTrainDay = todayPlan?.type === "Antrenman";
   const target = calcMacros(profile, isTrainDay);
-  const readiness = calcReadiness(dailyLog, completedSessions);
-  const mealsList = dailyLog.customMeals?.length ? dailyLog.customMeals : todayPlan.meals;
+  const consumed = consumedTotals(dailyLog, todayPlan, target);
+  const ready = readiness({
+    dailyLog, sessions: completedSessions,
+    proteinPct: target.protein ? consumed.protein / target.protein : 0,
+    waterGoalMl: profile.waterGoalMl, dateKey,
+  });
+  const streak = useMemo(() => streakCalc(completedSessions, dailyLogs), [completedSessions, dailyLogs]);
+  const viewDate = new Date(dateKey + "T12:00:00");
+  const todayWorkout = programDayForDate(program, viewDate);
+  const next = nextWorkout(program, viewDate);
+  const missed = missedCompensation(program, completedSessions);
+  const trend = weightTrend(bodyweights, 21);
+  const recs = machineRecommendations({
+    profile, program, history, sessions: completedSessions, bodyweights,
+    dailyLog, readinessScore: ready.score, target, consumed,
+  });
+  const remainingKcal = target.kcal + consumed.burned - consumed.kcal;
   const checked = dailyLog.checkedMeals || [];
-  const mealKcal = Math.round(todayPlan.kcal / Math.max(1, mealsList.length));
-  const mealProt = Math.round(todayPlan.protein / Math.max(1, mealsList.length));
-  const mealCarb = Math.round(target.carb / Math.max(1, mealsList.length));
-  const mealFat = Math.round(target.fat / Math.max(1, mealsList.length));
-  const mealFiber = Math.round(target.fiber / Math.max(1, mealsList.length));
-
-  const extra = dailyLog.extraFoods || [];
-  const consumedKcal = checked.length * mealKcal + extra.reduce((s, f) => s + (f.kcal || 0), 0);
-  const consumedProt = checked.length * mealProt + extra.reduce((s, f) => s + (f.protein || 0), 0);
-  const consumedCarb = checked.length * mealCarb + extra.reduce((s, f) => s + (f.carb || 0), 0);
-  const consumedFat = checked.length * mealFat + extra.reduce((s, f) => s + (f.fat || 0), 0);
-  const consumedFiber = checked.length * mealFiber + extra.reduce((s, f) => s + (f.fiber || 0), 0);
-  const burned = dailyLog.cardio ? 180 : 0;
-  const remaining = Math.max(0, target.kcal + burned - consumedKcal);
-
-  const supps = profile.supplements || ["Kreatin (5g)"];
+  const supps = profile.supplements?.length ? profile.supplements : ["Kreatin (5g)"];
   const suppDone = dailyLog.suppDone || [];
-  const toggleSupp = (name) => setDailyLog({ ...dailyLog, suppDone: suppDone.includes(name) ? suppDone.filter((x) => x !== name) : [...suppDone, name] });
   const toggleMeal = (i) => setDailyLog({ ...dailyLog, checkedMeals: checked.includes(i) ? checked.filter((x) => x !== i) : [...checked, i] });
-  const waterPct = Math.min(100, Math.round(((dailyLog.water || 0) / profile.waterGoalMl) * 100));
-
-  const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
-  const weekSessions = completedSessions.filter((s) => s.date >= weekAgo);
-  const weekTonnage = weekSessions.reduce((s, x) => s + (x.tonnage || 0), 0);
+  const toggleSupp = (name) => setDailyLog({
+    ...dailyLog,
+    suppDone: suppDone.includes(name) ? suppDone.filter((x) => x !== name) : [...suppDone, name],
+    creatine: /kreatin/i.test(name) ? !suppDone.includes(name) : dailyLog.creatine,
+  });
+  const hour = new Date().getHours();
+  const greeting = hour < 6 ? "Gece vardiyası" : hour < 12 ? "Günaydın" : hour < 18 ? "İyi günler" : "İyi akşamlar";
+  const toTarget = Math.max(0, (Number(profile.weight) || 0) - (Number(profile.targetWeight) || 0));
 
   return (
-    <div className="space-y-4 pb-24">
+    <div className="space-y-3.5 pb-32">
+      {/* Başlık */}
       <div className="flex items-center justify-between pt-1">
         <div>
-          <p className="text-[11px] uppercase tracking-widest text-lime font-semibold">{todayPlan.name} • {todayPlan.type}</p>
-          <h1 className="text-xl font-bold">Selam {profile.name}</h1>
-          <p className="text-[11px] text-slate-400 flex items-center gap-1"><Clock className="w-3 h-3 text-lime" /> {profile.gymName} • {profile.gymTime}</p>
+          <p className="label !text-lime">{todayPlan.name} • {todayPlan.type}{profile.deloadMode ? " • Deload" : ""}</p>
+          <h1 className="text-[22px] font-extrabold leading-tight">{greeting}, {profile.name}</h1>
+          <p className="text-xs text-slate-400 flex items-center gap-1 mt-0.5">
+            <Clock size={13} className="text-lime" /> {profile.gymName} • {profile.gymTime} • Pazar kapalı
+          </p>
         </div>
-        <button onClick={onGoPTAI} className="p-2.5 rounded-2xl bg-lime/15 text-lime border border-lime/30"><Sparkles className="w-5 h-5" /></button>
+        <div className="flex items-center gap-2">
+          <div className="card !rounded-2xl px-3 py-2 flex items-center gap-1.5" title="Streak">
+            <Flame size={18} className={streak > 0 ? "text-orange-400" : "text-slate-600"} />
+            <span className="font-extrabold tabular-nums">{streak}</span>
+            <span className="text-[10px] text-slate-400 font-bold">gün</span>
+          </div>
+          <button onClick={() => onGoTab("ai")} aria-label="PT AI"
+            className="min-w-[48px] min-h-[48px] rounded-2xl bg-lime text-oled flex items-center justify-center shadow-glow press">
+            <Sparkles size={21} />
+          </button>
+        </div>
       </div>
 
-      {/* Readiness Skoru */}
-      <div className="glass rounded-2xl px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <Activity className="w-5 h-5" style={{ color: readiness.color }} />
-          <div>
-            <p className="text-xs font-bold">Hazırlık (Readiness)</p>
-            <p className="text-[11px] text-slate-400">Durum: <b style={{ color: readiness.color }}>{readiness.label}</b></p>
+      {/* Hazır oluş */}
+      <section className="card p-4">
+        <div className="flex items-center gap-4">
+          <Ring value={ready.score} max={100} color={ready.color} size={92} stroke={9}>
+            <span className="text-[26px] font-extrabold leading-none tabular-nums" style={{ color: ready.color }}>{ready.score}</span>
+            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wide mt-0.5">hazır oluş</span>
+          </Ring>
+          <div className="flex-1 min-w-0">
+            <p className="font-extrabold text-[15px]" style={{ color: ready.color }}>{ready.label}</p>
+            <p className="text-xs text-slate-300 leading-relaxed mt-1">{ready.advice}</p>
           </div>
         </div>
-        <span className="text-2xl font-extrabold" style={{ color: readiness.color }}>%{readiness.score}</span>
-      </div>
-
-      {/* Büyük Kalori Halkası */}
-      <div className="glass-lime rounded-3xl p-4">
-        <div className="flex items-center justify-around">
-          <div className="text-center"><p className="text-lg font-bold">{consumedKcal}</p><p className="text-[11px] text-slate-400">Tüketilen</p></div>
-          <Ring value={consumedKcal} max={target.kcal + burned} color="#A3E635" size={108} stroke={8}>
-            <span className="text-2xl font-extrabold text-lime leading-none">{remaining}</span>
-            <span className="text-[10px] text-slate-300 mt-0.5">kcal kaldı</span>
-          </Ring>
-          <div className="text-center"><p className="text-lg font-bold text-amber-400">{burned}</p><p className="text-[11px] text-slate-400">Harcanan</p></div>
-        </div>
-        <p className="text-center text-[11px] text-slate-400 mt-2">Günlük limit: <b className="text-slate-200">{target.kcal} kcal</b> ({profile.goal.toUpperCase()})</p>
-
-        <div className="grid grid-cols-4 gap-2 mt-4 pt-3 border-t border-white/10">
-          {[["Protein", consumedProt, target.protein, "#38BDF8"], ["Karb", consumedCarb, target.carb, "#A3E635"], ["Yağ", consumedFat, target.fat, "#FBBF24"], ["Lif", consumedFiber, target.fiber, "#FB923C"]].map(([label, val, max, color]) => (
-            <div key={label} className="flex flex-col items-center">
-              <Ring value={val} max={max} color={color} size={58} stroke={5}>
-                <span className="text-[11px] font-bold leading-none">{val}</span>
-                <span className="text-[9px] text-slate-400">/{max}g</span>
-              </Ring>
-              <span className="text-[10px] text-slate-300 mt-1">{label}</span>
+        <div className="grid grid-cols-5 gap-1.5 mt-3.5">
+          {ready.parts.map((p) => (
+            <div key={p.key} className="bg-oled/60 border border-line rounded-xl px-1.5 py-2 text-center">
+              <p className="text-[9px] font-bold uppercase tracking-wide text-slate-400">{p.label}</p>
+              <p className="text-xs font-extrabold tabular-nums mt-0.5">{p.pts}<span className="text-slate-500">/{p.max}</span></p>
+              <p className="text-[9px] text-slate-500 truncate">{p.value}</p>
             </div>
           ))}
         </div>
+        <div className="mt-3.5 space-y-2.5">
+          <div className="flex items-center gap-2">
+            <Moon size={16} className="text-violet-300 shrink-0" />
+            <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+              {SLEEPS.map((h) => (
+                <button key={h} onClick={() => setDailyLog({ ...dailyLog, sleepHours: dailyLog.sleepHours === h ? null : h })}
+                  className={`chip !min-h-[40px] tabular-nums ${dailyLog.sleepHours === h ? "!bg-violet-400 !text-oled !border-violet-400 font-extrabold" : ""}`}>
+                  {h} sa
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Zap size={16} className="text-amber-300 shrink-0" />
+            <div className="flex gap-1.5 flex-1">
+              {MOODS.map((m, i) => (
+                <button key={i} aria-label={`Mod ${i + 1}`} onClick={() => setDailyLog({ ...dailyLog, mood: i + 1 })}
+                  className={`flex-1 min-h-[44px] rounded-2xl border text-lg press ${dailyLog.mood === i + 1 ? "bg-amber-400/20 border-amber-400/60 scale-[1.03]" : "bg-oled/60 border-line opacity-60"}`}>
+                  {m}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
 
-        <button onClick={onGoWorkout} className="w-full mt-4 bg-lime text-oled font-bold py-2.5 rounded-2xl text-sm active:scale-95 transition">
-          {isTrainDay ? "Bugünkü Antrenmanı Başlat" : "Antrenman Programını Gör"}
-        </button>
-      </div>
+      {/* Makro halkaları */}
+      <section className="card-lime p-4">
+        <div className="flex items-center justify-around">
+          <div className="text-center w-[74px]">
+            <p className="text-lg font-extrabold tabular-nums">{consumed.kcal}</p>
+            <p className="text-[10px] text-slate-400 font-semibold">tüketilen</p>
+          </div>
+          <Ring value={consumed.kcal} max={target.kcal + consumed.burned} size={116} stroke={10}>
+            <span className={`text-[28px] font-extrabold leading-none tabular-nums ${remainingKcal < 0 ? "text-rose-300" : "text-lime"}`}>
+              {Math.abs(remainingKcal)}
+            </span>
+            <span className="text-[10px] text-slate-300 font-semibold mt-1">{remainingKcal < 0 ? "kcal aştın" : "kcal kaldı"}</span>
+          </Ring>
+          <div className="text-center w-[74px]">
+            <p className="text-lg font-extrabold tabular-nums text-amber-300">+{consumed.burned}</p>
+            <p className="text-[10px] text-slate-400 font-semibold">yürüyüş</p>
+          </div>
+        </div>
+        <p className="text-center text-[11px] text-slate-400 mt-2">
+          Hedef <b className="text-slate-100 tabular-nums">{target.kcal} kcal</b> • {profile.goal === "cut" ? "Cut" : profile.goal} • {isTrainDay ? "idman günü" : "off gün"}
+        </p>
+        <div className="grid grid-cols-4 gap-2 mt-4 pt-4 border-t border-white/[0.07]">
+          {[
+            ["Protein", consumed.protein, target.protein, "#38BDF8"],
+            ["Karb", consumed.carb, target.carb, "#A3E635"],
+            ["Yağ", consumed.fat, target.fat, "#FBBF24"],
+            ["Su", Math.round((dailyLog.water || 0) / 100) / 10, Math.round(profile.waterGoalMl / 100) / 10, "#22D3EE"],
+          ].map(([label, val, max, color]) => (
+            <div key={label} className="flex flex-col items-center">
+              <Ring value={val} max={max} color={color} size={62} stroke={6}>
+                <span className="text-xs font-extrabold leading-none tabular-nums">{val}</span>
+                <span className="text-[9px] text-slate-400 tabular-nums">/{max}{label === "Su" ? "L" : "g"}</span>
+              </Ring>
+              <span className="text-[10px] font-semibold text-slate-300 mt-1.5">{label}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Bugünün idmanı */}
+      <section className="card p-4">
+        <SectionTitle icon={Dumbbell} right={
+          <span className="text-[11px] font-bold text-slate-400 tabular-nums">bu hafta {missed.doneThisWeek}/4</span>
+        }>
+          {todayWorkout ? "Bugünün İdmanı" : "Bugün Off"}
+        </SectionTitle>
+        {todayWorkout ? (
+          <>
+            <div className="flex items-center justify-between mt-2.5">
+              <div>
+                <p className="font-extrabold">{todayWorkout.code} — {todayWorkout.title}</p>
+                <p className="text-xs text-slate-400 mt-0.5">{todayWorkout.exercises.length} egzersiz • {profile.gymTime} • {profile.gymName}</p>
+              </div>
+              <span className="text-[11px] font-extrabold px-2.5 py-1.5 rounded-full bg-lime/15 text-lime border border-lime/30">
+                {completedSessions.some((s) => s.date === dateKey && s.dayId === todayWorkout.id) ? "✓ Yapıldı" : "Planlı"}
+              </span>
+            </div>
+            <button onClick={() => onGoTab("workout")} className="btn-primary mt-3.5">
+              <Dumbbell size={19} /> İdmana Başla
+            </button>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-slate-300 mt-2 leading-relaxed">
+              Toparlanma günü. {next ? <>Sıradaki: <b className="text-lime">{next.weekdayName} {next.day.code}</b> — {next.day.title}.</> : null}
+              {" "}20-25 dk yürüyüş + protein + uyku = makina bakımı.
+            </p>
+            <button onClick={() => onGoTab("workout")} className="btn-ghost mt-3.5 w-full">
+              Programı Gör <ChevronRight size={17} />
+            </button>
+          </>
+        )}
+      </section>
+
+      {/* Makina önerileri */}
+      {recs.length > 0 && (
+        <section className="space-y-2">
+          <SectionTitle icon={Zap}>Makina Önerileri</SectionTitle>
+          {recs.map((r, i) => (
+            <button key={i} onClick={() => onGoTab(r.tab)}
+              className={`w-full text-left rounded-3xl border p-4 press ${TONE[r.tone] || TONE.lime}`}>
+              <p className="font-extrabold text-sm">{r.title}</p>
+              <p className="text-xs text-slate-200 leading-relaxed mt-1">{r.text}</p>
+            </button>
+          ))}
+        </section>
+      )}
+
+      {/* Kilo trendi */}
+      <section className="card p-4">
+        <SectionTitle icon={trend.slopePerWeek !== null && trend.slopePerWeek < 0 ? TrendingDown : TrendingUp}
+          right={<span className="text-[11px] font-bold text-slate-400">hedef {profile.targetWeight} kg</span>}>
+          Kilo Trendi
+        </SectionTitle>
+        <div className="flex items-end justify-between mt-2">
+          <p className="text-[26px] font-extrabold leading-none tabular-nums">
+            {profile.weight}<span className="text-sm text-slate-400"> kg</span>
+          </p>
+          <p className="text-xs text-slate-300 text-right">
+            {trend.slopePerWeek !== null
+              ? <><b className={trend.slopePerWeek < 0 ? "text-lime" : "text-amber-300"}>{trend.slopePerWeek > 0 ? "+" : ""}{trend.slopePerWeek.toFixed(2)} kg/hafta</b><br /><span className="text-slate-500">son {trend.spanDays} gün eğimi</span></>
+              : <span className="text-slate-500">eğim için tartılmaya devam</span>}
+          </p>
+        </div>
+        <div className="mt-2">
+          <Sparkline points={[...bodyweights].sort((a, b) => a.date.localeCompare(b.date)).slice(-14)} targetKg={Number(profile.targetWeight)} />
+        </div>
+        <div className="mt-2">
+          <div className="flex justify-between text-[11px] font-semibold text-slate-400 mb-1.5">
+            <span>{profile.weight} kg</span>
+            <span className="text-lime">{toTarget > 0 ? `${toTarget.toFixed(1)} kg kaldı` : "Hedefe ulaştın 🎯"}</span>
+            <span>{profile.targetWeight} kg</span>
+          </div>
+          <Bar value={Math.max(0, 84 - Number(profile.weight))} max={Math.max(1, 84 - Number(profile.targetWeight))} />
+        </div>
+      </section>
 
       {/* Öğünler */}
-      <div className="glass rounded-3xl p-4 space-y-2">
-        <div className="flex justify-between items-center">
-          <h3 className="text-sm font-bold">Bugünkü Öğünler {dailyLog.customMeals?.length ? <span className="text-[10px] text-lime">(PT AI)</span> : null}</h3>
-          <span className="text-[11px] text-lime">{checked.length}/{mealsList.length}</span>
-        </div>
-        {mealsList.map((m, i) => {
+      <section className="card p-4 space-y-2">
+        <SectionTitle icon={CheckCircle2} right={
+          <span className="text-[11px] font-bold text-lime tabular-nums">{checked.length}/{consumed.mealsList.length}</span>
+        }>
+          Öğünler{dailyLog.customMeals?.length ? <span className="text-[10px] text-lime font-bold ml-1.5">PT AI planı</span> : null}
+        </SectionTitle>
+        {consumed.mealsList.map((m, i) => {
           const done = checked.includes(i);
           return (
-            <button key={i} onClick={() => toggleMeal(i)} className={`w-full text-left p-2.5 rounded-2xl text-xs flex items-start gap-2 border ${done ? "bg-lime/10 border-lime/30 text-lime" : "bg-card2 border-white/5 text-slate-200"}`}>
-              <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${done ? "text-lime" : "text-slate-600"}`} />
-              <div className="flex-1"><span className="font-semibold">{i + 1}. Öğün: </span>{m}<p className="text-[10px] text-slate-400 mt-0.5">~{mealKcal} kcal • {mealProt}g P • {mealCarb}g K • {mealFat}g Y</p></div>
+            <button key={i} onClick={() => toggleMeal(i)}
+              className={`w-full min-h-[56px] text-left p-3 rounded-2xl text-[13px] flex items-start gap-2.5 border press ${done ? "bg-lime/10 border-lime/35 text-lime" : "bg-oled/60 border-line text-slate-200"}`}>
+              <CheckCircle2 size={20} className={`shrink-0 mt-0.5 ${done ? "text-lime" : "text-slate-600"}`} />
+              <span className="flex-1 leading-snug">
+                <b>{i + 1}. Öğün:</b> {m}
+                <span className="block text-[11px] text-slate-400 mt-1 tabular-nums">
+                  ~{consumed.perMeal.kcal} kcal • {consumed.perMeal.protein}g P • {consumed.perMeal.carb}g K • {consumed.perMeal.fat}g Y
+                </span>
+              </span>
             </button>
           );
         })}
-      </div>
+        <button onClick={() => onGoTab("nutrition")} className="btn-ghost w-full !min-h-[48px]">
+          Yemek Ekle / Barkod Tara <ChevronRight size={17} />
+        </button>
+      </section>
 
-      {/* Su + Takviyeler */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className="glass rounded-3xl p-3.5">
-          <div className="flex justify-between text-xs"><span className="text-slate-400 flex items-center gap-1"><Droplets className="w-3.5 h-3.5 text-sky-400" /> Su</span><span className="text-sky-400 font-bold">{waterPct}%</span></div>
-          <p className="text-lg font-bold mt-1">{((dailyLog.water || 0) / 1000).toFixed(2)}L</p>
-          <div className="flex gap-1.5 mt-2">
-            <button onClick={() => setDailyLog({ ...dailyLog, water: (dailyLog.water || 0) + 250 })} className="flex-1 bg-sky-500/20 text-sky-300 text-[11px] font-semibold py-1.5 rounded-xl">+250</button>
-            <button onClick={() => setDailyLog({ ...dailyLog, water: (dailyLog.water || 0) + 500 })} className="flex-1 bg-sky-500/20 text-sky-300 text-[11px] font-semibold py-1.5 rounded-xl">+500</button>
+      {/* Su + takviye + yürüyüş */}
+      <section className="grid grid-cols-2 gap-3">
+        <div className="card p-4">
+          <p className="label flex items-center gap-1.5"><Droplets size={14} className="text-sky-400" /> Su</p>
+          <p className="text-xl font-extrabold tabular-nums mt-1.5">
+            {((dailyLog.water || 0) / 1000).toFixed(2)}<span className="text-xs text-slate-400"> / {(profile.waterGoalMl / 1000).toFixed(2)}L</span>
+          </p>
+          <div className="mt-2"><Bar value={dailyLog.water || 0} max={profile.waterGoalMl} color="#38BDF8" /></div>
+          <div className="grid grid-cols-3 gap-1.5 mt-3">
+            {[250, 500, 750].map((ml) => (
+              <button key={ml} onClick={() => setDailyLog({ ...dailyLog, water: Math.min(8000, (dailyLog.water || 0) + ml) })}
+                className="min-h-[48px] rounded-xl bg-sky-500/15 border border-sky-400/25 text-sky-300 text-xs font-extrabold press tabular-nums">
+                +{ml}
+              </button>
+            ))}
           </div>
-          <button onClick={() => setDailyLog({ ...dailyLog, cardio: !dailyLog.cardio })} className={`w-full mt-2 py-1.5 rounded-xl text-[11px] font-semibold border ${dailyLog.cardio ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300" : "bg-card2 border-white/5 text-slate-300"}`}>
-            {dailyLog.cardio ? "✓ Yürüyüş Yapıldı" : "25dk Yürüyüş (+180)"}
-          </button>
+          {(dailyLog.water || 0) > 0 && (
+            <button onClick={() => setDailyLog({ ...dailyLog, water: Math.max(0, (dailyLog.water || 0) - 250) })}
+              className="w-full min-h-[40px] mt-1.5 text-[11px] font-bold text-slate-500 press">−250 geri al</button>
+          )}
         </div>
-
-        <div className="glass rounded-3xl p-3.5 space-y-1.5">
-          <p className="text-xs text-slate-400 flex items-center gap-1 mb-1"><Pill className="w-3.5 h-3.5 text-violet-400" /> Takviyeler</p>
+        <div className="card p-4 space-y-2">
+          <p className="label flex items-center gap-1.5"><Pill size={14} className="text-violet-300" /> Takviye & Kardiyo</p>
           {supps.map((s) => (
-            <button key={s} onClick={() => toggleSupp(s)} className={`w-full py-1.5 px-2 rounded-xl text-[11px] font-semibold flex items-center justify-between border ${suppDone.includes(s) ? "bg-lime/20 border-lime/40 text-lime" : "bg-card2 border-white/5 text-slate-300"}`}>
-              <span className="truncate">{s}</span><CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <button key={s} onClick={() => toggleSupp(s)}
+              className={`w-full min-h-[48px] px-3 rounded-xl text-xs font-bold flex items-center justify-between gap-2 border press ${suppDone.includes(s) ? "bg-lime/15 border-lime/40 text-lime" : "bg-oled/60 border-line text-slate-300"}`}>
+              <span className="truncate text-left">{s}</span>
+              <CheckCircle2 size={17} className="shrink-0" />
             </button>
           ))}
+          <button onClick={() => setDailyLog({ ...dailyLog, cardio: !dailyLog.cardio })}
+            className={`w-full min-h-[48px] px-3 rounded-xl text-xs font-bold flex items-center justify-between gap-2 border press ${dailyLog.cardio ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300" : "bg-oled/60 border-line text-slate-300"}`}>
+            <span className="flex items-center gap-1.5"><Footprints size={16} /> 25 dk yürüyüş</span>
+            <span className="tabular-nums">+180</span>
+          </button>
         </div>
-      </div>
+      </section>
 
-      {/* Öğrenci bütçesi: en ucuz protein kaynağı */}
-      {market.length > 0 && (() => {
-        const best = [...market].filter((m) => m.proteinPerPack > 0 && m.price > 0)
-          .sort((a, b) => (a.price / a.proteinPerPack) - (b.price / b.proteinPerPack))[0];
-        return best ? (
-          <div className="glass rounded-3xl p-4 text-xs flex items-center justify-between">
-            <div><p className="font-bold">Öğrenci Bütçesi</p><p className="text-slate-400 mt-0.5">En ucuz protein: {best.name}</p></div>
-            <span className="text-lime font-extrabold">{(best.price / best.proteinPerPack).toFixed(2)} TL/g</span>
-          </div>
-        ) : null;
-      })()}
-
-      {/* Haftalık Özet Karne */}
-      <div className="glass rounded-3xl p-4 grid grid-cols-3 gap-2 text-center text-xs">
-        <div><p className="text-slate-400 text-[10px]">Bu Hafta</p><p className="text-base font-bold text-lime">{weekSessions.length}/4</p><p className="text-[10px] text-slate-400">idman</p></div>
-        <div><p className="text-slate-400 text-[10px]">Tonaj</p><p className="text-base font-bold">{weekTonnage}</p><p className="text-[10px] text-slate-400">kg</p></div>
-        <div><p className="text-slate-400 text-[10px]">Kilo</p><p className="text-base font-bold">{profile.weight}→{profile.targetWeight}</p><p className="text-[10px] text-slate-400">kg</p></div>
-      </div>
+      {!isToday && <p className="text-center text-[11px] text-slate-500">Geçmiş/gelecek günü görüntülüyorsun; değişiklikler bu güne işlenir.</p>}
     </div>
   );
 }

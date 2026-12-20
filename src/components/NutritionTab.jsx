@@ -1,9 +1,14 @@
-import { useState, useRef, useEffect } from "react";
-import { CheckCircle2, Plus, ShoppingCart, TrendingUp, Utensils, Trash2, Copy, Barcode, Loader2, Camera, X } from "lucide-react";
+import { useState, useRef, useEffect, useMemo } from "react";
+import {
+  CheckCircle2, Plus, ShoppingCart, BookOpen, Utensils, Trash2, Copy,
+  Barcode, Loader2, Camera, X, Zap, TrendingDown, TrendingUp, Package,
+} from "lucide-react";
 import { RECIPES, RULES } from "../data/nutritionData";
 import { lookupBarcode } from "../utils/proHelpers";
+import { calcMacros, localDateKey } from "../utils/storage";
+import { consumedTotals } from "../utils/machine";
+import { Bar, SectionTitle, Stepper } from "./ui";
 
-/// Barkod okunduğunda kısa "tik" sesi çalar
 function playTik() {
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -17,24 +22,53 @@ function playTik() {
     osc.start();
     osc.stop(ctx.currentTime + 0.08);
     navigator.vibrate?.(80);
-  } catch {}
+  } catch { /* ses yok */ }
 }
 
-/// Beslenme Sekmesi: Öğünler, Manuel + Kameralı Barkod Okuyucu, BİM Fiyat & Stok
-export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market, setMarket, onCopyYesterday }) {
+/// Sık kullanılan hızlı eklemeler (standart porsiyon, yaklaşık)
+const QUICK_FOODS = [
+  { name: "Lor peyniri 150g", kcal: 165, protein: 20, carb: 5, fat: 7, fiber: 0 },
+  { name: "Whey 1 ölçek", kcal: 120, protein: 24, carb: 3, fat: 2, fiber: 0 },
+  { name: "Haşlanmış yumurta", kcal: 78, protein: 6, carb: 1, fat: 5, fiber: 0 },
+  { name: "Piliç füme 150g", kcal: 165, protein: 30, carb: 3, fat: 3, fiber: 0 },
+  { name: "Ton balığı 1 kutu", kcal: 180, protein: 28, carb: 0, fat: 7, fiber: 0 },
+  { name: "Yulaf 80g", kcal: 304, protein: 10, carb: 54, fat: 5, fiber: 8 },
+  { name: "Tam buğday lavaş", kcal: 120, protein: 4, carb: 22, fat: 2, fiber: 3 },
+  { name: "Pirinç patlağı x4", kcal: 116, protein: 3, carb: 24, fat: 1, fiber: 1 },
+  { name: "Nohut 1 kutu", kcal: 360, protein: 18, carb: 54, fat: 6, fiber: 14 },
+  { name: "Fıstık ezmesi 1 tk", kcal: 95, protein: 4, carb: 3, fat: 8, fiber: 1 },
+];
+
+export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog, market, setMarket, onCopyYesterday, dailyLogs = {} }) {
   const [sub, setSub] = useState("meals");
-  const [foodName, setFoodName] = useState("");
-  const [foodKcal, setFoodKcal] = useState("");
-  const [foodProt, setFoodProt] = useState("");
+  const [food, setFood] = useState({ name: "", kcal: "", protein: "", carb: "", fat: "", fiber: "" });
+  const [showMacros, setShowMacros] = useState(false);
   const [barcode, setBarcode] = useState("");
   const [bcLoading, setBcLoading] = useState(false);
+  const [bcError, setBcError] = useState("");
   const [scanning, setScanning] = useState(false);
-  const [pendingProduct, setPendingProduct] = useState(null);
+  const [pending, setPending] = useState(null);
+  const [grams, setGrams] = useState(100);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const scanTimerRef = useRef(null);
 
-  const mealsList = dailyLog.customMeals?.length ? dailyLog.customMeals : todayPlan.meals;
+  const target = calcMacros(profile, todayPlan.type === "Antrenman");
+  const consumed = consumedTotals(dailyLog, todayPlan, target);
+  const checked = dailyLog.checkedMeals || [];
+
+  // Sık yenenler: son 21 günün ekstralarından frekans
+  const frequent = useMemo(() => {
+    const map = new Map();
+    Object.values(dailyLogs).forEach((log) => (log?.extraFoods || []).forEach((f) => {
+      const key = (f.name || "").toLowerCase();
+      if (!key) return;
+      const cur = map.get(key) || { ...f, count: 0 };
+      cur.count += 1;
+      map.set(key, cur);
+    }));
+    return [...map.values()].filter((f) => f.count >= 2).sort((a, b) => b.count - a.count).slice(0, 6);
+  }, [dailyLogs]);
 
   const stopCamera = () => {
     if (scanTimerRef.current) clearInterval(scanTimerRef.current);
@@ -42,13 +76,25 @@ export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market,
     streamRef.current = null;
     setScanning(false);
   };
-
   useEffect(() => () => stopCamera(), []);
 
-  /// Kamera açar ve BarcodeDetector API ile barkod tarar
+  const fetchProduct = async (code) => {
+    setBcLoading(true);
+    setBcError("");
+    try {
+      const p = await lookupBarcode(code);
+      if (p) { setPending(p); setGrams(100); }
+      else setBcError("Bu barkod OpenFoodFacts'te bulunamadı. Elle ekleyebilir veya PT AI'ya sorabilirsin.");
+    } catch {
+      setBcError("Bağlantı hatası. İnterneti kontrol edip tekrar dene.");
+    } finally {
+      setBcLoading(false);
+    }
+  };
+
   const startScan = async () => {
     if (!("BarcodeDetector" in window)) {
-      alert("Cihaz tarayıcısı canlı barkod okuyucuyu desteklemiyor. Barkod numarasını elle girip Ara'ya basabilirsin.");
+      setBcError("Bu cihaz canlı barkod okuyucuyu desteklemiyor. Barkod numarasını elle girip Ara'ya bas.");
       return;
     }
     try {
@@ -56,10 +102,7 @@ export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market,
       streamRef.current = stream;
       setScanning(true);
       setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play();
-        }
+        if (videoRef.current) { videoRef.current.srcObject = stream; videoRef.current.play(); }
       }, 100);
       const detector = new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] });
       scanTimerRef.current = setInterval(async () => {
@@ -67,215 +110,352 @@ export default function NutritionTab({ todayPlan, dailyLog, setDailyLog, market,
         try {
           const codes = await detector.detect(videoRef.current);
           if (codes.length > 0) {
-            const code = codes[0].rawValue;
             playTik();
             stopCamera();
-            setBarcode(code);
-            await fetchProductForConfirm(code);
+            setBarcode(codes[0].rawValue);
+            fetchProduct(codes[0].rawValue);
           }
-        } catch {}
+        } catch { /* kare okunamadı */ }
       }, 350);
     } catch {
-      alert("Kamera izni verilmedi.");
+      setBcError("Kamera izni verilmedi. Ayarlar'dan izin ver veya barkodu elle gir.");
       stopCamera();
     }
   };
 
-  const fetchProductForConfirm = async (code) => {
-    setBcLoading(true);
-    try {
-      const p = await lookupBarcode(code);
-      if (p) setPendingProduct(p);
-      else alert("Bu barkod OpenFoodFacts'te bulunamadı.");
-    } catch {
-      alert("Bağlantı hatası.");
-    } finally {
-      setBcLoading(false);
-    }
+  const addFood = (item) => setDailyLog({ ...dailyLog, extraFoods: [...(dailyLog.extraFoods || []), item] });
+
+  const confirmPending = () => {
+    if (!pending) return;
+    const f = grams / 100;
+    addFood({
+      name: `${pending.name} (${grams}g)`,
+      kcal: Math.round(pending.kcal * f), protein: Math.round(pending.protein * f),
+      carb: Math.round(pending.carb * f), fat: Math.round(pending.fat * f), fiber: Math.round(pending.fiber * f),
+    });
+    setPending(null);
+    setBarcode("");
   };
 
-  const confirmPending = (yes) => {
-    if (yes && pendingProduct) {
-      const item = {
-        name: `${pendingProduct.name} (100g)`,
-        kcal: pendingProduct.kcal,
-        protein: pendingProduct.protein,
-        carb: pendingProduct.carb,
-        fat: pendingProduct.fat,
-        fiber: pendingProduct.fiber,
-      };
-      setDailyLog({ ...dailyLog, extraFoods: [...(dailyLog.extraFoods || []), item] });
-    }
-    setPendingProduct(null);
+  const toggleMeal = (i) => setDailyLog({ ...dailyLog, checkedMeals: checked.includes(i) ? checked.filter((x) => x !== i) : [...checked, i] });
+
+  const addManual = () => {
+    if (!food.name.trim()) return;
+    addFood({
+      name: food.name.trim(), kcal: Number(food.kcal) || 0, protein: Number(food.protein) || 0,
+      carb: Number(food.carb) || 0, fat: Number(food.fat) || 0, fiber: Number(food.fiber) || 0,
+    });
+    setFood({ name: "", kcal: "", protein: "", carb: "", fat: "", fiber: "" });
   };
 
-  const toggleMeal = (i) => {
-    const arr = dailyLog.checkedMeals || [];
-    setDailyLog({ ...dailyLog, checkedMeals: arr.includes(i) ? arr.filter((x) => x !== i) : [...arr, i] });
-  };
-
-  const addExtra = () => {
-    if (!foodName.trim()) return;
-    const item = { name: foodName, kcal: Number(foodKcal) || 0, protein: Number(foodProt) || 0, carb: 0, fat: 0, fiber: 0 };
-    setDailyLog({ ...dailyLog, extraFoods: [...(dailyLog.extraFoods || []), item] });
-    setFoodName(""); setFoodKcal(""); setFoodProt("");
-  };
-
-  const delExtra = (idx) => {
-    setDailyLog({ ...dailyLog, extraFoods: (dailyLog.extraFoods || []).filter((_, i) => i !== idx) });
-  };
-
-  const searchBarcode = async () => {
-    if (!barcode.trim()) return;
-    await fetchProductForConfirm(barcode);
-  };
+  const delExtra = (idx) => setDailyLog({ ...dailyLog, extraFoods: (dailyLog.extraFoods || []).filter((_, i) => i !== idx) });
 
   const updatePrice = (id, val) => {
-    const p = parseFloat(val);
+    const p = parseFloat(String(val).replace(",", "."));
     if (isNaN(p) || p <= 0) return;
-    setMarket(market.map((m) => (m.id === id ? { ...m, prevPrice: m.price, price: p, history: [...(m.history || []), { date: new Date().toISOString().slice(0, 10), price: p }] } : m)));
+    setMarket(market.map((m) => (m.id === id
+      ? { ...m, prevPrice: m.price, price: p, history: [...(m.history || []), { date: localDateKey(), price: p }] }
+      : m)));
   };
-
-  const updateStock = (id, delta) => {
-    setMarket(market.map((m) => (m.id === id ? { ...m, stock: Math.max(0, (m.stock || 0) + delta) } : m)));
-  };
+  const updateStock = (id, delta) => setMarket(market.map((m) => (m.id === id ? { ...m, stock: Math.max(0, (m.stock || 0) + delta) } : m)));
 
   const weeklyTotal = market.reduce((s, m) => s + m.price * m.weeklyQty, 0);
-  const monthlyTotal = weeklyTotal * 4.05;
+  const cheapest = [...market].filter((m) => m.proteinPerPack > 0 && m.price > 0)
+    .sort((a, b) => a.price / a.proteinPerPack - b.price / b.proteinPerPack)[0];
+  const lowStock = market.filter((m) => (m.stock || 0) <= 0);
+
+  const macroRows = [
+    ["Kalori", consumed.kcal, target.kcal + consumed.burned, "kcal", "#A3E635"],
+    ["Protein", consumed.protein, target.protein, "g", "#38BDF8"],
+    ["Karbonhidrat", consumed.carb, target.carb, "g", "#FBBF24"],
+    ["Yağ", consumed.fat, target.fat, "g", "#FB923C"],
+    ["Lif", consumed.fiber, target.fiber, "g", "#A78BFA"],
+  ];
 
   return (
-    <div className="space-y-4 pb-24">
+    <div className="space-y-3.5 pb-32">
+      {/* Makro ilerleme */}
+      <section className="card-lime p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-extrabold text-[15px]">{todayPlan.name} • {todayPlan.type}</h3>
+          <span className="text-xs font-bold text-slate-300 tabular-nums">
+            Kalan <b className={target.kcal + consumed.burned - consumed.kcal < 0 ? "text-rose-300" : "text-lime"}>
+              {target.kcal + consumed.burned - consumed.kcal} kcal
+            </b>
+          </span>
+        </div>
+        {macroRows.map(([label, val, max, unit, color]) => (
+          <div key={label}>
+            <div className="flex justify-between text-xs font-bold mb-1">
+              <span className="text-slate-300">{label}</span>
+              <span className="tabular-nums">{val} <span className="text-slate-500">/ {max} {unit}</span></span>
+            </div>
+            <Bar value={val} max={max} color={color} height={9} />
+          </div>
+        ))}
+      </section>
+
       <div className="grid grid-cols-3 gap-2">
-        {[["meals", "Öğünler", Utensils], ["market", "BİM Fiyat", ShoppingCart], ["recipes", "Tarif/Kural", TrendingUp]].map(([id, label, Icon]) => (
-          <button key={id} onClick={() => setSub(id)} className={`py-2.5 rounded-2xl text-xs font-bold flex items-center justify-center gap-1 border ${sub === id ? "bg-lime text-oled border-lime" : "bg-card border-white/10 text-slate-300"}`}>
-            <Icon className="w-3.5 h-3.5" /> {label}
+        {[["meals", "Öğünler", Utensils], ["market", "BİM Fiyat", ShoppingCart], ["recipes", "Tarif/Kural", BookOpen]].map(([id, label, Icon]) => (
+          <button key={id} onClick={() => setSub(id)}
+            className={`min-h-[52px] rounded-2xl text-[13px] font-extrabold flex items-center justify-center gap-1.5 border press ${sub === id ? "bg-lime text-oled border-lime shadow-glow" : "bg-card border-line text-slate-300"}`}>
+            <Icon size={16} /> {label}
           </button>
         ))}
       </div>
 
-      {/* Kamera Barkod Tarayıcı Modal */}
       {scanning && (
-        <div className="glass-lime rounded-3xl p-3 space-y-2">
-          <div className="flex justify-between items-center text-xs font-bold text-lime">
-            <span>Barkodu kameraya tut...</span>
-            <button onClick={stopCamera} className="p-1 text-rose-400"><X className="w-4 h-4" /></button>
+        <section className="card-lime p-3.5 space-y-2.5 animate-pop">
+          <div className="flex justify-between items-center">
+            <p className="text-sm font-extrabold text-lime">Barkodu kameraya tut…</p>
+            <button aria-label="Kamerayı kapat" onClick={stopCamera} className="min-w-[48px] min-h-[48px] rounded-2xl bg-card2 flex items-center justify-center text-rose-300 press"><X size={19} /></button>
           </div>
-          <video ref={videoRef} playsInline muted className="w-full h-48 object-cover rounded-2xl bg-black" />
-        </div>
+          <video ref={videoRef} playsInline muted className="w-full h-52 object-cover rounded-2xl bg-black" />
+        </section>
       )}
 
-      {/* Barkod Evet/Hayır Onay Kartı */}
-      {pendingProduct && (
-        <div className="glass-lime rounded-3xl p-4 space-y-3 border border-lime/50">
-          <p className="text-xs font-bold text-lime">Ürün bulundu! Ekleyeyim mi?</p>
-          <div className="bg-oled/70 rounded-2xl p-3 text-xs space-y-1">
-            <p className="font-bold text-sm">{pendingProduct.name}</p>
-            <p className="text-slate-300">100g: <b>{pendingProduct.kcal} kcal</b> • {pendingProduct.protein}g P • {pendingProduct.carb}g K • {pendingProduct.fat}g Y</p>
+      {pending && (
+        <section className="card-lime p-4 space-y-3 animate-pop">
+          <p className="font-extrabold text-lime">Ürün bulundu</p>
+          <div className="bg-oled/70 border border-line rounded-2xl p-3.5">
+            <p className="font-bold">{pending.name}</p>
+            <p className="text-xs text-slate-300 mt-1 tabular-nums">
+              100g: {pending.kcal} kcal • {pending.protein}g P • {pending.carb}g K • {pending.fat}g Y • {pending.fiber}g lif
+            </p>
+          </div>
+          <div>
+            <p className="label mb-1.5">Kaç gram yedin?</p>
+            <Stepper value={grams} onChange={setGrams} step={10} min={5} max={2000} suffix="g" accent />
+            <p className="text-xs text-slate-300 mt-2 tabular-nums">
+              = <b className="text-lime">{Math.round(pending.kcal * grams / 100)} kcal</b> • {Math.round(pending.protein * grams / 100)}g protein
+            </p>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <button onClick={() => confirmPending(true)} className="bg-lime text-oled font-extrabold py-2.5 rounded-xl text-xs">Evet, Ekle</button>
-            <button onClick={() => confirmPending(false)} className="bg-rose-500/20 text-rose-300 border border-rose-400/30 font-bold py-2.5 rounded-xl text-xs">Hayır</button>
+            <button onClick={confirmPending} className="btn-primary !min-h-[52px]">Ekle</button>
+            <button onClick={() => setPending(null)} className="btn-ghost">Vazgeç</button>
           </div>
-        </div>
+        </section>
       )}
 
       {sub === "meals" && (
-        <div className="space-y-3">
-          <div className="glass rounded-3xl p-4 space-y-2.5">
-            <div className="flex justify-between items-center gap-2">
-              <h3 className="font-bold text-sm">{todayPlan.name} Planı {dailyLog.customMeals?.length ? <span className="text-[10px] text-lime">(PT AI)</span> : null}</h3>
-              <button onClick={onCopyYesterday} className="text-[10px] font-bold bg-card2 border border-white/10 text-sky-300 px-2.5 py-1 rounded-xl flex items-center gap-1">
-                <Copy className="w-3 h-3" /> Dünü Kopyala
+        <div className="space-y-3.5 animate-fade-up">
+          <section className="card p-4 space-y-2">
+            <SectionTitle icon={Utensils} right={
+              <button onClick={onCopyYesterday} className="chip !min-h-[40px] !text-sky-300">
+                <Copy size={14} /> Dünü Kopyala
               </button>
-            </div>
-            {mealsList.map((meal, i) => {
-              const done = (dailyLog.checkedMeals || []).includes(i);
+            }>
+              {todayPlan.name} Planı{dailyLog.customMeals?.length ? <span className="text-[10px] text-lime font-bold ml-1.5">PT AI</span> : null}
+            </SectionTitle>
+            {consumed.mealsList.map((meal, i) => {
+              const done = checked.includes(i);
               return (
-                <button key={i} onClick={() => toggleMeal(i)} className={`w-full text-left p-3 rounded-2xl text-xs flex items-start gap-2.5 border ${done ? "bg-lime/10 border-lime/30 text-lime" : "bg-card2 border-white/5 text-slate-200"}`}>
-                  <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${done ? "text-lime" : "text-slate-600"}`} />
-                  <span><b>{i + 1}. Öğün:</b> {meal}</span>
+                <button key={i} onClick={() => toggleMeal(i)}
+                  className={`w-full min-h-[56px] text-left p-3 rounded-2xl text-[13px] flex items-start gap-2.5 border press ${done ? "bg-lime/10 border-lime/35 text-lime" : "bg-oled/60 border-line text-slate-200"}`}>
+                  <CheckCircle2 size={20} className={`shrink-0 mt-0.5 ${done ? "text-lime" : "text-slate-600"}`} />
+                  <span className="flex-1 leading-snug"><b>{i + 1}. Öğün:</b> {meal}</span>
                 </button>
               );
             })}
-          </div>
-
-          <div className="glass rounded-3xl p-4 space-y-2.5">
-            <h3 className="font-bold text-sm">Ekstra / KYK Yemek & Barkod</h3>
-            <div className="flex gap-2">
-              <button onClick={startScan} className="px-3 bg-lime/20 text-lime border border-lime/40 rounded-xl text-xs font-bold flex items-center gap-1 shrink-0">
-                <Camera className="w-4 h-4" /> Tara
-              </button>
-              <input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Barkod no" className="flex-1 bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
-              <button onClick={searchBarcode} disabled={bcLoading} className="px-3 bg-sky-500/20 text-sky-300 border border-sky-400/30 rounded-xl text-xs font-bold flex items-center gap-1">
-                {bcLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Barcode className="w-4 h-4" />} Ara
-              </button>
-            </div>
-            <div className="grid grid-cols-12 gap-2">
-              <input value={foodName} onChange={(e) => setFoodName(e.target.value)} placeholder="Yemek adı" className="col-span-6 bg-oled border border-white/10 rounded-xl px-3 py-2 text-xs" />
-              <input type="number" value={foodKcal} onChange={(e) => setFoodKcal(e.target.value)} placeholder="kcal" className="col-span-2 bg-oled border border-white/10 rounded-xl py-2 text-center text-xs" />
-              <input type="number" value={foodProt} onChange={(e) => setFoodProt(e.target.value)} placeholder="P(g)" className="col-span-2 bg-oled border border-white/10 rounded-xl py-2 text-center text-xs" />
-              <button onClick={addExtra} className="col-span-2 bg-lime text-oled rounded-xl flex items-center justify-center"><Plus className="w-4 h-4" /></button>
-            </div>
-            {(dailyLog.extraFoods || []).map((f, idx) => (
-              <div key={idx} className="flex items-center justify-between text-xs bg-oled/60 px-3 py-2 rounded-xl gap-2">
-                <span className="flex-1 truncate">{f.name}</span>
-                <span className="text-sky-400 shrink-0">{f.kcal} kcal • {f.protein}g P</span>
-                <button onClick={() => delExtra(idx)} className="text-rose-400 p-1"><Trash2 className="w-3.5 h-3.5" /></button>
+            {(todayPlan.nightPrep || []).length > 0 && (
+              <div className="bg-violet-400/[0.07] border border-violet-400/25 rounded-2xl p-3.5">
+                <p className="text-xs font-extrabold text-violet-300">Gece Hazırlığı</p>
+                {todayPlan.nightPrep.map((n, i) => {
+                  const done = (dailyLog.prepDone || []).includes(i);
+                  return (
+                    <button key={i} onClick={() => setDailyLog({
+                      ...dailyLog,
+                      prepDone: done ? dailyLog.prepDone.filter((x) => x !== i) : [...(dailyLog.prepDone || []), i],
+                    })} className={`w-full min-h-[44px] text-left text-xs flex items-center gap-2 press ${done ? "text-violet-300 line-through" : "text-slate-200"}`}>
+                      <CheckCircle2 size={16} className={done ? "text-violet-300" : "text-slate-600"} /> {n}
+                    </button>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+            )}
+          </section>
+
+          {/* Hızlı ekleme */}
+          <section className="card p-4 space-y-3">
+            <SectionTitle icon={Zap}>Hızlı Ekle</SectionTitle>
+            {frequent.length > 0 && (
+              <div>
+                <p className="label mb-2">Sık yediklerin</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {frequent.map((f) => (
+                    <button key={f.name} onClick={() => addFood({ name: f.name, kcal: f.kcal, protein: f.protein, carb: f.carb || 0, fat: f.fat || 0, fiber: f.fiber || 0 })}
+                      className="chip !min-h-[44px]">
+                      <Plus size={14} className="text-lime" /> {f.name}
+                      <span className="text-slate-500 tabular-nums">{f.kcal} kcal</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div>
+              <p className="label mb-2">BİM / KYK standartları (yaklaşık)</p>
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_FOODS.map((f) => (
+                  <button key={f.name} onClick={() => addFood({ ...f })} className="chip !min-h-[44px]">
+                    <Plus size={14} className="text-lime" /> {f.name}
+                    <span className="text-slate-500 tabular-nums">{f.kcal} kcal • {f.protein}g P</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Barkod + manuel */}
+          <section className="card p-4 space-y-3">
+            <SectionTitle icon={Barcode}>Barkod & Manuel Ekle</SectionTitle>
+            <div className="flex gap-2">
+              <button onClick={startScan} className="min-h-[52px] px-4 rounded-2xl bg-lime/15 border border-lime/40 text-lime text-sm font-extrabold flex items-center gap-1.5 press">
+                <Camera size={18} /> Tara
+              </button>
+              <input value={barcode} onChange={(e) => setBarcode(e.target.value)} inputMode="numeric"
+                placeholder="Barkod numarası" className="field flex-1" />
+              <button onClick={() => barcode.trim() && fetchProduct(barcode)} disabled={bcLoading}
+                className="min-h-[52px] px-4 rounded-2xl bg-sky-500/15 border border-sky-400/35 text-sky-300 text-sm font-extrabold flex items-center gap-1.5 press disabled:opacity-50">
+                {bcLoading ? <Loader2 size={17} className="animate-spin" /> : <Barcode size={17} />} Ara
+              </button>
+            </div>
+            {bcError && <p className="text-xs text-rose-300 bg-rose-400/10 border border-rose-400/30 rounded-2xl px-3.5 py-3">{bcError}</p>}
+
+            <div className="grid grid-cols-12 gap-2">
+              <input value={food.name} onChange={(e) => setFood({ ...food, name: e.target.value })}
+                placeholder="Yemek adı" className="field col-span-6" />
+              <input type="number" inputMode="numeric" value={food.kcal} onChange={(e) => setFood({ ...food, kcal: e.target.value })}
+                placeholder="kcal" className="field col-span-2 !px-1 text-center" />
+              <input type="number" inputMode="numeric" value={food.protein} onChange={(e) => setFood({ ...food, protein: e.target.value })}
+                placeholder="P (g)" className="field col-span-2 !px-1 text-center" />
+              <button onClick={addManual} aria-label="Yemeği ekle"
+                className="col-span-2 min-h-[52px] rounded-2xl bg-lime text-oled flex items-center justify-center press"><Plus size={20} /></button>
+            </div>
+            <button onClick={() => setShowMacros(!showMacros)} className="text-xs font-bold text-sky-300 press min-h-[36px]">
+              {showMacros ? "Karb/yağ/lifi gizle" : "+ Karb / yağ / lif de gir"}
+            </button>
+            {showMacros && (
+              <div className="grid grid-cols-3 gap-2 animate-fade-up">
+                {[["carb", "Karb (g)"], ["fat", "Yağ (g)"], ["fiber", "Lif (g)"]].map(([k, ph]) => (
+                  <input key={k} type="number" inputMode="numeric" value={food[k]}
+                    onChange={(e) => setFood({ ...food, [k]: e.target.value })} placeholder={ph} className="field text-center" />
+                ))}
+              </div>
+            )}
+
+            {(dailyLog.extraFoods || []).length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <p className="label">Bugün eklenenler</p>
+                {dailyLog.extraFoods.map((f, idx) => (
+                  <div key={idx} className="flex items-center gap-2 bg-oled/60 border border-line rounded-2xl pl-3.5 pr-1.5 py-1.5">
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-[13px] font-semibold truncate">{f.name}</span>
+                      <span className="block text-[11px] text-sky-300 tabular-nums">{f.kcal} kcal • {f.protein}g P{f.carb ? ` • ${f.carb}g K` : ""}{f.fat ? ` • ${f.fat}g Y` : ""}</span>
+                    </span>
+                    <button aria-label="Sil" onClick={() => delExtra(idx)}
+                      className="min-w-[48px] min-h-[48px] rounded-xl text-rose-400 flex items-center justify-center press"><Trash2 size={17} /></button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
       {sub === "market" && (
-        <div className="space-y-3">
-          <div className="glass-lime rounded-3xl p-4 flex justify-between items-center">
-            <div><p className="text-xs text-slate-300">Haftalık Bütçe</p><p className="text-xl font-bold text-lime">{weeklyTotal.toFixed(0)} TL</p></div>
-            <div className="text-right"><p className="text-xs text-slate-300">Aylık Tahmin</p><p className="text-xl font-bold">{monthlyTotal.toFixed(0)} TL</p></div>
-          </div>
-          {market.map((m) => {
-            const pct = m.prevPrice > 0 ? ((m.price - m.prevPrice) / m.prevPrice) * 100 : 0;
-            const tlPer100gP = m.proteinPerPack > 0 ? (m.price / m.proteinPerPack) * 100 : null;
-            return (
-              <div key={m.id} className="glass rounded-2xl p-3.5 space-y-2">
-                <div className="flex justify-between items-start gap-2">
-                  <div>
-                    <h4 className="font-bold text-xs">{m.name}</h4>
-                    <p className="text-[11px] text-slate-400">{m.section} {tlPer100gP ? `• 100g P: ${tlPer100gP.toFixed(0)} TL` : ""}</p>
-                  </div>
-                  {pct !== 0 && <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${pct > 0 ? "bg-rose-500/20 text-rose-300" : "bg-emerald-500/20 text-emerald-300"}`}>{pct > 0 ? "+" : ""}{pct.toFixed(1)}%</span>}
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-slate-400">Fiyat:</span>
-                    <input type="number" defaultValue={m.price} onBlur={(e) => updatePrice(m.id, e.target.value)} className="w-20 bg-oled border border-white/10 rounded-lg px-2 py-1 text-xs text-center" />
-                    <span className="text-[11px]">TL</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-slate-400">Stok:</span>
-                    <button onClick={() => updateStock(m.id, -1)} className="w-6 h-6 rounded-lg bg-card2 text-xs">-</button>
-                    <span className="text-xs font-bold w-4 text-center">{m.stock}</span>
-                    <button onClick={() => updateStock(m.id, 1)} className="w-6 h-6 rounded-lg bg-lime/20 text-lime text-xs">+</button>
-                  </div>
-                </div>
+        <div className="space-y-3 animate-fade-up">
+          <section className="card-lime p-4">
+            <div className="flex justify-between items-center">
+              <div>
+                <p className="label">Haftalık Bütçe</p>
+                <p className="text-[26px] font-extrabold text-lime tabular-nums leading-tight">{weeklyTotal.toFixed(0)} TL</p>
               </div>
-            );
-          })}
+              <div className="text-right">
+                <p className="label">Aylık Tahmin</p>
+                <p className="text-[26px] font-extrabold tabular-nums leading-tight">{(weeklyTotal * 4.05).toFixed(0)} TL</p>
+              </div>
+            </div>
+            {cheapest && (
+              <p className="text-xs text-slate-200 mt-2.5 bg-oled/50 border border-lime/25 rounded-2xl px-3.5 py-2.5">
+                🏆 En ucuz protein: <b>{cheapest.name}</b> — <b className="text-lime tabular-nums">{(cheapest.price / cheapest.proteinPerPack).toFixed(2)} TL/g</b>
+              </p>
+            )}
+            {lowStock.length > 0 && (
+              <p className="text-xs text-amber-200 mt-2 bg-amber-400/10 border border-amber-400/30 rounded-2xl px-3.5 py-2.5 flex items-start gap-2">
+                <Package size={15} className="shrink-0 mt-0.5" />
+                <span>Stok bitti, alışveriş listesi: <b>{lowStock.map((m) => m.name).join(", ")}</b></span>
+              </p>
+            )}
+          </section>
+
+          {[...market]
+            .sort((a, b) => (a.proteinPerPack ? a.price / a.proteinPerPack : 99) - (b.proteinPerPack ? b.price / b.proteinPerPack : 99))
+            .map((m) => {
+              const pct = m.prevPrice > 0 ? ((m.price - m.prevPrice) / m.prevPrice) * 100 : 0;
+              const tlPerGram = m.proteinPerPack > 0 ? m.price / m.proteinPerPack : null;
+              const isCheapest = cheapest && m.id === cheapest.id;
+              return (
+                <section key={m.id} className={`card p-4 space-y-3 ${isCheapest ? "!border-lime/45" : ""}`}>
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="min-w-0">
+                      <h4 className="font-bold text-sm leading-snug">{m.name} {isCheapest && "🏆"}</h4>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {m.section} • haftada {m.weeklyQty} {m.unit}
+                        {tlPerGram ? <> • <span className="text-lime font-bold tabular-nums">{tlPerGram.toFixed(2)} TL/g protein</span></> : null}
+                      </p>
+                    </div>
+                    {pct !== 0 && (
+                      <span className={`shrink-0 text-[11px] font-extrabold px-2 py-1 rounded-full flex items-center gap-0.5 tabular-nums ${pct > 0 ? "bg-rose-400/15 text-rose-300" : "bg-lime/15 text-lime"}`}>
+                        {pct > 0 ? <TrendingUp size={12} /> : <TrendingDown size={12} />}{pct > 0 ? "+" : ""}{pct.toFixed(1)}%
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <label className="flex items-center gap-2">
+                      <span className="label">Fiyat</span>
+                      <input type="number" inputMode="decimal" defaultValue={m.price} key={m.price}
+                        onBlur={(e) => updatePrice(m.id, e.target.value)}
+                        className="w-24 min-h-[48px] bg-oled/70 border border-line rounded-xl px-2 text-center text-sm font-bold tabular-nums outline-none focus:border-lime/60" />
+                      <span className="text-xs font-bold text-slate-400">TL</span>
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <span className="label mr-0.5">Stok</span>
+                      <button aria-label="Stok azalt" onClick={() => updateStock(m.id, -1)}
+                        className="min-w-[48px] min-h-[48px] rounded-xl bg-card2 border border-line font-extrabold press">−</button>
+                      <span className={`w-7 text-center font-extrabold tabular-nums ${(m.stock || 0) <= 0 ? "text-rose-300" : ""}`}>{m.stock}</span>
+                      <button aria-label="Stok artır" onClick={() => updateStock(m.id, 1)}
+                        className="min-w-[48px] min-h-[48px] rounded-xl bg-lime/15 border border-lime/35 text-lime font-extrabold press">+</button>
+                    </div>
+                  </div>
+                </section>
+              );
+            })}
         </div>
       )}
 
       {sub === "recipes" && (
-        <div className="space-y-3">
+        <div className="space-y-3 animate-fade-up">
           {RECIPES.map((r) => (
-            <div key={r.name} className="glass rounded-2xl p-3.5">
-              <div className="flex justify-between"><h4 className="font-bold text-sm">{r.name}</h4><span className="text-xs text-lime">{r.kcal} kcal • {r.protein}g P</span></div>
-              <p className="text-xs text-slate-400 mt-1">{r.desc}</p>
-            </div>
+            <section key={r.name} className="card p-4">
+              <div className="flex justify-between items-start gap-2">
+                <h4 className="font-extrabold text-[15px]">{r.name}</h4>
+                <span className="text-xs font-bold text-lime tabular-nums shrink-0">{r.kcal} kcal • {r.protein}g P</span>
+              </div>
+              <p className="text-[13px] text-slate-400 leading-relaxed mt-1">{r.desc}</p>
+              <button onClick={() => addFood({ name: r.name, kcal: r.kcal, protein: r.protein, carb: 0, fat: 0, fiber: 0 })}
+                className="btn-ghost w-full mt-3 !min-h-[48px]">
+                <Plus size={16} className="text-lime" /> Bugüne Ekle
+              </button>
+            </section>
           ))}
-          <div className="glass rounded-2xl p-4 space-y-2">
-            <h4 className="font-bold text-sm text-sky-400">Dolap & KYK Kuralları</h4>
-            {RULES.map((ru, i) => <p key={i} className="text-xs text-slate-300">• {ru}</p>)}
-          </div>
+          <section className="card p-4 space-y-2">
+            <h4 className="font-extrabold text-[15px] text-sky-300">Dolap & KYK Kuralları</h4>
+            {RULES.map((ru, i) => (
+              <p key={i} className="text-[13px] text-slate-300 leading-relaxed flex gap-2">
+                <span className="text-lime font-extrabold">{i + 1}.</span>{ru}
+              </p>
+            ))}
+          </section>
         </div>
       )}
     </div>

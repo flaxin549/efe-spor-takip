@@ -1,73 +1,61 @@
-import { useState, useEffect, useMemo } from "react";
-import { Timer, RefreshCw, Plus, Trash2, CheckCircle2, Trophy, BarChart3, Disc, Play, Pause, RotateCcw, Wifi, WifiOff, Flame, TrendingUp, Target } from "lucide-react";
+import { useState, useEffect, useMemo, useRef } from "react";
+import {
+  Timer, RefreshCw, Plus, Trash2, CheckCircle2, Trophy, BarChart3, Disc, Play, Pause,
+  RotateCcw, Flame, TrendingUp, Target, Copy, X, AlertTriangle, History,
+} from "lucide-react";
 import { REST_SETTINGS } from "../data/programData";
 import { calc1RM, calcPlates, calcWeeklyMuscleSets } from "../utils/proHelpers";
+import { overloadSuggestion, exerciseBest, deloadCheck, prList, WEEKDAY_TO_DAYID } from "../utils/machine";
+import { localDateKey } from "../utils/storage";
+import { Bar, Stepper } from "./ui";
 
-const SYNC_QUEUE_KEY = "efe_offline_sync_queue";
+const DRAFT_KEY = "efe_workout_draft";
 const WEEK_RHYTHM = [
-  { d: "Pzt", active: true, code: "UA" }, { d: "Sal", active: true, code: "LA" },
-  { d: "Çar", active: false, code: "OFF" }, { d: "Per", active: true, code: "UB" },
-  { d: "Cum", active: true, code: "LB" }, { d: "Cmt", active: false, code: "OFF" },
-  { d: "Paz", active: false, code: "OFF" },
+  { d: "Pzt", code: "UA" }, { d: "Sal", code: "LA" }, { d: "Çar", code: "OFF" },
+  { d: "Per", code: "UB" }, { d: "Cum", code: "LB" }, { d: "Cmt", code: "OFF" }, { d: "Paz", code: "OFF" },
 ];
+const RPE_OPTIONS = [6, 7, 8, 9, 10];
 
-/// Progressive Overload Hesaplayıcı:
-/// Hedef tekrar aralığının üst sınırına ulaşıldıysa bir sonraki seans için +2.5 kg önerir
-function getTargetPlan(ex, histList, deload) {
-  const nums = String(ex.repRange || "8-10").match(/\d+/g)?.map(Number) || [8, 10];
-  const minR = nums[0] || 8;
-  const maxR = nums[1] || minR;
-  const targetSets = Number(ex.sets) || 3;
-  const last = histList.slice(-1)[0];
-  if (!last || !last.sets?.length) {
-    return { targetSets, minR, maxR, targetKg: 20, targetRep: minR, status: "first", deltaKg: 0 };
+function defaultDayIdx(program) {
+  const dayId = WEEKDAY_TO_DAYID[new Date().getDay()];
+  const idx = program.findIndex((d) => d.id === dayId);
+  if (idx >= 0) return idx;
+  // Off gün: sıradaki idman günü
+  for (let i = 1; i < 8; i++) {
+    const id = WEEKDAY_TO_DAYID[new Date(Date.now() + i * 86400000).getDay()];
+    const j = program.findIndex((d) => d.id === id);
+    if (j >= 0) return j;
   }
-  const bestSet = last.sets.reduce((b, s) => (Number(s.kg) > Number(b.kg) ? s : b), last.sets[0]);
-  const lastKg = Number(bestSet.kg) || 20;
-  const hitAll = last.sets.every((s) => Number(s.r) >= maxR);
-  const hitTop = Number(bestSet.r) >= maxR;
-  const step = lastKg >= 40 ? 2.5 : 2;
-  const rawKg = hitAll || hitTop ? lastKg + step : lastKg;
-  const targetKg = deload ? Math.round((rawKg * 0.7) / 0.5) * 0.5 : rawKg;
-  return {
-    targetSets, minR, maxR, targetKg,
-    targetRep: hitAll || hitTop ? minR : Math.min(maxR, Number(bestSet.r) + 1),
-    status: deload ? "deload" : hitAll || hitTop ? "up" : "hold",
-    deltaKg: hitAll || hitTop ? step : 0,
-  };
+  return 0;
 }
 
 export default function WorkoutTab({ profile, program, setProgram, history, setHistory, completedSessions, setCompletedSessions }) {
-  const [dayIdx, setDayIdx] = useState(0);
+  const [dayIdx, setDayIdx] = useState(() => defaultDayIdx(program));
   const [subTab, setSubTab] = useState("workout");
-  const [setsMap, setSetsMap] = useState({});
-  const [restLeft, setRestLeft] = useState(0);
+  const [setsMap, setSetsMap] = useState(() => {
+    try {
+      const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+      if (draft && draft.date === localDateKey() && draft.setsMap) return draft.setsMap;
+    } catch { /* taslak yok */ }
+    return {};
+  });
+  const [rest, setRest] = useState(null); // {left, total, label}
   const [msg, setMsg] = useState("");
   const [plateKg, setPlateKg] = useState(null);
+  const [altMenu, setAltMenu] = useState(null); // exIdx
   const [swSeconds, setSwSeconds] = useState(0);
   const [swRunning, setSwRunning] = useState(false);
-  const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
-  const [pendingSync, setPendingSync] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(SYNC_QUEUE_KEY) || "[]").length; } catch { return 0; }
-  });
+  const restRef = useRef(null);
   const day = program[dayIdx] || program[0];
+  const todayDow = (new Date().getDay() + 6) % 7; // Pzt=0
+
+  // Taslağı sakla: uygulama kapanırsa setler kaybolmaz
   useEffect(() => {
-    const flushQueue = () => {
-      try {
-        const q = JSON.parse(localStorage.getItem(SYNC_QUEUE_KEY) || "[]");
-        if (!q.length) return;
-        localStorage.setItem(SYNC_QUEUE_KEY, "[]");
-        setPendingSync(0);
-        setMsg(`${q.length} offline kayıt cihazda saklı (bulut senkronu yok).`);
-      } catch {}
-    };
-    const onOnline = () => { setIsOnline(true); flushQueue(); };
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
-    if (navigator.onLine) flushQueue();
-    return () => { window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); };
-  }, []);
+    try {
+      if (Object.keys(setsMap).length) localStorage.setItem(DRAFT_KEY, JSON.stringify({ date: localDateKey(), setsMap }));
+      else localStorage.removeItem(DRAFT_KEY);
+    } catch { /* depolama yok */ }
+  }, [setsMap]);
 
   useEffect(() => {
     if (!swRunning) return;
@@ -75,215 +63,453 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
     return () => clearInterval(t);
   }, [swRunning]);
 
-  useEffect(() => {
-    if (restLeft <= 0) return;
-    const t = setInterval(() => setRestLeft((v) => (v <= 1 ? (navigator.vibrate?.([200, 100, 200]), 0) : v - 1)), 1000);
-    return () => clearInterval(t);
-  }, [restLeft]);
+  const startRest = (seconds, label) => {
+    clearInterval(restRef.current);
+    setRest({ left: seconds, total: seconds, label });
+    restRef.current = setInterval(() => {
+      setRest((r) => {
+        if (!r) return null;
+        if (r.left <= 1) {
+          clearInterval(restRef.current);
+          navigator.vibrate?.([250, 120, 250, 120, 400]);
+          return null;
+        }
+        return { ...r, left: r.left - 1 };
+      });
+    }, 1000);
+  };
+  useEffect(() => () => clearInterval(restRef.current), []);
 
-  const formatSW = (sec) => [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60].map((v) => String(v).padStart(2, "0")).join(":");
   const telemetry = useMemo(() => {
-    let tonnage = 0, completed = 0, total = 0, workSets = 0;
+    let tonnage = 0, done = 0, total = 0;
     Object.values(setsMap).forEach((arr) => arr.forEach((s) => {
-      total += 1; if (!s.warmup) workSets += 1;
-      if (s.done) { completed += 1; if (!s.warmup) tonnage += (Number(s.kg) || 0) * (Number(s.r) || 0); }
+      if (s.warmup) return;
+      total += 1;
+      if (s.done) { done += 1; tonnage += (Number(s.kg) || 0) * (Number(s.r) || 0); }
     }));
-    return { tonnage, completed, total, workSets, pct: total ? Math.round((completed / total) * 100) : 0 };
+    return { tonnage: Math.round(tonnage), done, total, pct: total ? Math.round((done / total) * 100) : 0 };
   }, [setsMap]);
 
-  const addSet = (ex) => {
-    if (!swRunning && swSeconds === 0) setSwRunning(true);
+  const ensureTimer = () => { if (!swRunning && swSeconds === 0) setSwRunning(true); };
+
+  const addSet = (ex, copyPrev = false) => {
+    ensureTimer();
     const prev = setsMap[ex.name] || [];
-    const lastCur = prev.slice(-1)[0];
-    const plan = getTargetPlan(ex, history[ex.name] || [], profile.deloadMode);
-    const kg = lastCur ? lastCur.kg : plan.targetKg;
-    const r = lastCur ? lastCur.r : plan.targetRep;
-    setSetsMap({ ...setsMap, [ex.name]: [...prev, { kg, r, warmup: false, done: false }] });
+    const plan = overloadSuggestion(ex, history[ex.name] || [], { deload: profile.deloadMode });
+    const lastCur = prev[prev.length - 1];
+    const base = copyPrev && lastCur
+      ? { kg: lastCur.kg, r: lastCur.r, warmup: lastCur.warmup }
+      : lastCur
+        ? { kg: lastCur.kg, r: lastCur.r, warmup: false }
+        : { kg: plan.targetKg, r: plan.targetRep, warmup: false };
+    setSetsMap({ ...setsMap, [ex.name]: [...prev, { ...base, rpe: null, done: false }] });
   };
 
-  const updSet = (exName, i, field, val) => {
-    const next = [...(setsMap[exName] || [])];
-    next[i] = { ...next[i], [field]: val };
-    setSetsMap({ ...setsMap, [exName]: next });
-    if (field === "done" && val) {
-      const ex = day.exercises.find((e) => e.name === exName);
-      setRestLeft(next[i].warmup ? REST_SETTINGS.warmup : REST_SETTINGS[ex?.type || "isolation"]);
+  const updSet = (ex, i, patch) => {
+    const next = [...(setsMap[ex.name] || [])];
+    next[i] = { ...next[i], ...patch };
+    setSetsMap({ ...setsMap, [ex.name]: next });
+    if (patch.done === true) {
+      ensureTimer();
+      const sec = next[i].warmup ? REST_SETTINGS.warmup : ex.type === "compound" ? REST_SETTINGS.compound : REST_SETTINGS.isolation;
+      startRest(sec, ex.name);
+      navigator.vibrate?.(60);
     }
   };
 
   const delSet = (exName, i) => setSetsMap({ ...setsMap, [exName]: (setsMap[exName] || []).filter((_, idx) => idx !== i) });
+
   const swapAlt = (exIdx, newName) => {
     const copy = JSON.parse(JSON.stringify(program));
     const ex = copy[dayIdx].exercises[exIdx];
-    const old = ex.name; ex.alts = ex.alts.map((a) => (a === newName ? old : a)); ex.name = newName;
+    const old = ex.name;
+    ex.alts = (ex.alts || []).map((a) => (a === newName ? old : a));
+    ex.name = newName;
     setProgram(copy);
+    setAltMenu(null);
   };
 
   const finishWorkout = () => {
-    const today = new Date().toISOString().slice(0, 10);
-    let tonnage = 0, totalSets = 0; const prs = []; const nextHist = { ...history };
-    Object.entries(setsMap).forEach(([exName, sets]) => {
-      const workSets = sets.filter((s) => !s.warmup);
-      if (!workSets.length) return;
-      const oldBest = Math.max(0, ...(history[exName] || []).flatMap((h) => h.sets.map((s) => s.kg)));
-      const newBest = Math.max(...workSets.map((s) => Number(s.kg) || 0));
-      if (newBest > oldBest && oldBest > 0) prs.push(exName);
-      workSets.forEach((s) => { tonnage += (Number(s.kg) || 0) * (Number(s.r) || 0); totalSets += 1; });
-      nextHist[exName] = [...(nextHist[exName] || []), { date: today, sets: workSets.map((s) => ({ kg: Number(s.kg), r: Number(s.r) })) }];
-    });
-    if (!totalSets) return setMsg("Önce en az 1 çalışma seti ekle!");
-    const newSession = { date: today, dayId: day.id, title: `${day.code}: ${day.title}`, tonnage, sets: totalSets, prs, durationSec: swSeconds, synced: false };
-    setHistory(nextHist); setCompletedSessions([...completedSessions, newSession]);
-    if (!isOnline) {
-      try { const q = JSON.parse(localStorage.getItem(SYNC_QUEUE_KEY) || "[]"); q.push(newSession); localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(q)); setPendingSync(q.length); } catch {}
+    const today = localDateKey();
+    let tonnage = 0, totalSets = 0;
+    const prs = [];
+    const nextHist = { ...history };
+    const entries = Object.entries(setsMap)
+      .map(([exName, sets]) => [exName, sets.filter((s) => !s.warmup)])
+      .filter(([, sets]) => sets.length);
+    const doneCount = entries.reduce((n, [, sets]) => n + sets.filter((s) => s.done).length, 0);
+    const allCount = entries.reduce((n, [, sets]) => n + sets.length, 0);
+    if (!allCount) return setMsg("Önce en az 1 çalışma seti ekle.");
+    let useAll = false;
+    if (doneCount === 0) {
+      if (!window.confirm("Hiç set tamamlandı işaretlenmemiş. Eklediğin tüm setler yapılmış sayılsın mı?")) return;
+      useAll = true;
+    } else if (doneCount < allCount) {
+      if (!window.confirm(`${allCount - doneCount} set işaretlenmedi; sadece tamamlanan ${doneCount} set kaydedilecek. Onaylıyor musun?`)) return;
     }
-    setSetsMap({}); setSwRunning(false); setSwSeconds(0);
-    setMsg(`Kaydedildi! ${tonnage} kg ${"(Yerel kayıt)"} ${prs.length ? `• 🏆 ${prs.join(", ")}` : ""}`);
+    entries.forEach(([exName, sets]) => {
+      const workSets = (useAll ? sets : sets.filter((s) => s.done))
+        .filter((s) => Number(s.kg) > 0 && Number(s.r) > 0);
+      if (!workSets.length) return;
+      const { bestKg, best1RM } = exerciseBest(history[exName] || []);
+      const newBestKg = Math.max(...workSets.map((s) => Number(s.kg)));
+      const newBest1RM = Math.max(...workSets.map((s) => calc1RM(s.kg, s.r)));
+      if (bestKg > 0 && (newBestKg > bestKg || newBest1RM > best1RM)) prs.push(exName);
+      workSets.forEach((s) => { tonnage += Number(s.kg) * Number(s.r); totalSets += 1; });
+      const recorded = workSets.map((s) => ({ kg: Number(s.kg), r: Number(s.r), ...(s.rpe ? { rpe: Number(s.rpe) } : {}) }));
+      const list = [...(nextHist[exName] || [])];
+      const sameDay = list.findIndex((h) => h.date === today);
+      if (sameDay >= 0) list[sameDay] = { ...list[sameDay], sets: [...list[sameDay].sets, ...recorded] };
+      else list.push({ date: today, sets: recorded });
+      nextHist[exName] = list;
+    });
+    if (!totalSets) return setMsg("Kaydedilecek geçerli set yok (kg/tekrar gir).");
+    const session = {
+      date: today, dayId: day.id, title: `${day.code}: ${day.title}`,
+      tonnage: Math.round(tonnage), sets: totalSets, prs, durationSec: swSeconds,
+    };
+    setHistory(nextHist);
+    setCompletedSessions([...completedSessions, session]);
+    setSetsMap({});
+    setSwRunning(false);
+    setSwSeconds(0);
+    setRest(null);
+    navigator.vibrate?.([120, 80, 200]);
+    setMsg(`İdman kaydedildi: ${session.tonnage.toLocaleString("tr-TR")} kg tonaj, ${totalSets} set${prs.length ? ` • 🏆 PR: ${prs.join(", ")}` : ""}. Makina bir sonraki hedefleri güncelledi.`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
+
   const muscleSets = calcWeeklyMuscleSets(completedSessions, program, history);
+  const prs = prList(history).slice(0, 12);
   const totalTonnage = completedSessions.reduce((s, x) => s + (Number(x.tonnage) || 0), 0);
+  const deload = deloadCheck(history, program);
+  const fmtSW = (sec) => [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60].map((v) => String(v).padStart(2, "0")).join(":");
+
   return (
-    <div className="space-y-4 pb-24">
-      <div className="forge-card p-3.5 space-y-3">
+    <div className="space-y-3.5 pb-36">
+      {/* Hafta ritmi */}
+      <section className="card p-4">
         <div className="flex items-center justify-between">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-sm text-white">HYPERTROPHY OS</span>
-              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#C8FF00] text-[#07080B]">NO.5</span>
-            </div>
-            <p className="text-[10px] text-slate-400">Otomatik Overload • Offline-First</p>
+            <p className="font-extrabold text-[15px]">Upper / Lower <span className="text-lime">• Makina</span></p>
+            <p className="text-[11px] text-slate-400 mt-0.5">Otomatik overload • dinlenme sayacı • PR takibi</p>
           </div>
-          <div className={`flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full border ${isOnline ? "bg-[#C8FF00]/10 text-[#C8FF00] border-[#C8FF00]/30" : "bg-[#FF9F1C]/15 text-[#FF9F1C] border-[#FF9F1C]/30"}`}>
-            {isOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-            {isOnline ? "Online" : `Offline (${pendingSync} yerel)`}
-          </div>
+          {profile.deloadMode && (
+            <span className="text-[11px] font-extrabold px-2.5 py-1.5 rounded-full bg-violet-400/15 text-violet-300 border border-violet-400/35">DELOAD %70</span>
+          )}
         </div>
-        <div className="grid grid-cols-7 gap-1 pt-2 border-t border-white/[0.06] text-center">
-          {WEEK_RHYTHM.map((item) => (
-            <div key={item.d} className={`rounded-lg py-1 text-[10px] border ${item.active ? "bg-[#C8FF00]/10 border-[#C8FF00]/30 text-[#C8FF00]" : "bg-[#07080B]/60 border-white/5 text-slate-500"}`}>
-              <div className="font-bold">{item.d}</div><div className="text-[8px] opacity-80">{item.code}</div>
-            </div>
-          ))}
+        <div className="grid grid-cols-7 gap-1.5 mt-3.5">
+          {WEEK_RHYTHM.map((item, i) => {
+            const active = item.code !== "OFF";
+            const isToday = i === todayDow;
+            return (
+              <div key={item.d} className={`rounded-xl py-2 text-center border ${active ? "bg-lime/10 border-lime/30 text-lime" : "bg-oled/60 border-line text-slate-500"} ${isToday ? "ring-2 ring-lime/70" : ""}`}>
+                <div className="text-[11px] font-extrabold">{item.d}</div>
+                <div className="text-[9px] font-bold opacity-80">{item.code}</div>
+              </div>
+            );
+          })}
         </div>
-      </div>
+      </section>
 
+      {deload.suggested && !profile.deloadMode && (
+        <div className="rounded-3xl border border-rose-400/30 bg-rose-400/[0.07] p-4 flex gap-3">
+          <AlertTriangle size={20} className="text-rose-300 shrink-0 mt-0.5" />
+          <div className="text-xs leading-relaxed">
+            <p className="font-extrabold text-rose-300 text-sm">Deload zamanı olabilir</p>
+            <p className="text-slate-200 mt-1">{deload.reasons.join(" • ")}. 1 hafta %70 ağırlık önerilir; Ayarlar'dan Deload'u açarsan hedefler otomatik düşer.</p>
+          </div>
+        </div>
+      )}
+
+      {/* Alt sekme */}
       <div className="grid grid-cols-2 gap-2">
-        <button onClick={() => setSubTab("workout")} className={`spring-btn py-2 rounded-xl text-xs font-bold border ${subTab === "workout" ? "bg-[#C8FF00] text-[#07080B] border-[#C8FF00]" : "bg-[#0F1219] border-white/10 text-slate-300"}`}>ANTRENMAN</button>
-        <button onClick={() => setSubTab("analytics")} className={`spring-btn py-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 ${subTab === "analytics" ? "bg-[#00E5FF] text-[#07080B] border-[#00E5FF]" : "bg-[#0F1219] border-white/10 text-slate-300"}`}><BarChart3 className="w-3.5 h-3.5" /> ANALİZ & PR</button>
+        <button onClick={() => setSubTab("workout")}
+          className={`min-h-[52px] rounded-2xl text-sm font-extrabold border press ${subTab === "workout" ? "bg-lime text-oled border-lime shadow-glow" : "bg-card border-line text-slate-300"}`}>
+          İDMAN
+        </button>
+        <button onClick={() => setSubTab("analytics")}
+          className={`min-h-[52px] rounded-2xl text-sm font-extrabold border flex items-center justify-center gap-1.5 press ${subTab === "analytics" ? "bg-sky-400 text-oled border-sky-400" : "bg-card border-line text-slate-300"}`}>
+          <BarChart3 size={17} /> ANALİZ & PR
+        </button>
       </div>
 
       {subTab === "analytics" && (
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="forge-card p-3.5"><p className="text-[10px] text-slate-400">Toplam Hacim</p><p className="tabular-nums text-xl font-extrabold text-[#00E5FF] mt-1">{totalTonnage.toLocaleString("tr-TR")} kg</p></div>
-            <div className="forge-card p-3.5"><p className="text-[10px] text-slate-400">Tamamlanan İdman</p><p className="tabular-nums text-xl font-extrabold text-[#C8FF00] mt-1">{completedSessions.length}</p></div>
-          </div>
-          <div className="forge-card p-4 space-y-2">
-            <p className="text-xs font-bold text-[#C8FF00]">Haftalık Kas Grubu Setleri</p>
-            <div className="grid grid-cols-3 gap-2">
-              {Object.entries(muscleSets).map(([m, c]) => (
-                <div key={m} className="bg-[#07080B]/70 border border-white/5 rounded-xl p-2 text-center"><p className="text-[10px] text-slate-400">{m}</p><p className="tabular-nums text-base font-extrabold text-[#00E5FF]">{c}</p></div>
-              ))}
+        <div className="space-y-3.5 animate-fade-up">
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="card p-3.5 text-center">
+              <p className="label">Toplam Tonaj</p>
+              <p className="text-lg font-extrabold text-sky-300 tabular-nums mt-1">{(totalTonnage / 1000).toFixed(1)}t</p>
+            </div>
+            <div className="card p-3.5 text-center">
+              <p className="label">İdman</p>
+              <p className="text-lg font-extrabold text-lime tabular-nums mt-1">{completedSessions.length}</p>
+            </div>
+            <div className="card p-3.5 text-center">
+              <p className="label">Bu Hafta</p>
+              <p className="text-lg font-extrabold tabular-nums mt-1">
+                {completedSessions.filter((s) => s.date >= localDateKey(new Date(Date.now() - 6 * 86400000))).length}/4
+              </p>
             </div>
           </div>
+
+          <section className="card p-4 space-y-3">
+            <h3 className="font-extrabold text-[15px]">Haftalık Kas Setleri <span className="text-[11px] text-slate-400 font-semibold">(son 7 gün, hedef 10-20)</span></h3>
+            {Object.keys(muscleSets).length === 0 && <p className="text-xs text-slate-400">Son 7 günde kayıtlı set yok.</p>}
+            {Object.entries(muscleSets).sort((a, b) => b[1] - a[1]).map(([m, c]) => (
+              <div key={m}>
+                <div className="flex justify-between text-xs font-bold mb-1">
+                  <span>{m}</span>
+                  <span className={`tabular-nums ${c >= 10 ? "text-lime" : "text-amber-300"}`}>{c} set</span>
+                </div>
+                <Bar value={c} max={20} color={c >= 10 ? "#A3E635" : "#FBBF24"} />
+              </div>
+            ))}
+          </section>
+
+          <section className="card p-4 space-y-2">
+            <h3 className="font-extrabold text-[15px] flex items-center gap-2"><Trophy size={17} className="text-amber-300" /> PR & Tahmini 1RM</h3>
+            {prs.map((p) => (
+              <div key={p.name} className="flex items-center justify-between gap-2 bg-oled/60 border border-line rounded-2xl px-3.5 py-3">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-bold truncate">{p.name}</p>
+                  <p className="text-[11px] text-slate-500">{p.sessions} kayıt{p.bestDate ? ` • en ağır: ${p.bestDate}` : ""}</p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="font-extrabold text-lime tabular-nums">{p.bestKg} kg</p>
+                  <p className="text-[11px] text-slate-400 tabular-nums">1RM ~{p.best1RM} kg</p>
+                </div>
+              </div>
+            ))}
+          </section>
+
+          <section className="card p-4 space-y-2">
+            <h3 className="font-extrabold text-[15px] flex items-center gap-2"><History size={17} className="text-sky-300" /> Son İdmanlar</h3>
+            {[...completedSessions].slice(-6).reverse().map((s, i) => (
+              <div key={i} className="flex items-center justify-between gap-2 bg-oled/60 border border-line rounded-2xl px-3.5 py-3 text-xs">
+                <div className="min-w-0">
+                  <p className="font-bold truncate">{s.title}</p>
+                  <p className="text-slate-500 mt-0.5">{s.date}{s.durationSec ? ` • ${Math.round(s.durationSec / 60)} dk` : ""}{s.prs?.length ? ` • 🏆 ${s.prs.join(", ")}` : ""}</p>
+                </div>
+                <p className="font-extrabold tabular-nums shrink-0">{Number(s.tonnage).toLocaleString("tr-TR")} kg</p>
+              </div>
+            ))}
+          </section>
         </div>
       )}
 
       {subTab === "workout" && (
         <>
-          <div className="forge-card p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 bg-[#07080B]/90 border border-white/10 px-3 py-1.5 rounded-xl">
-                <span className={`w-2 h-2 rounded-full ${swRunning ? "bg-[#C8FF00] animate-pulse" : "bg-slate-600"}`} />
-                <span className="tabular-nums text-sm font-bold text-white">{formatSW(swSeconds)}</span>
-                <button onClick={() => setSwRunning(!swRunning)} className="p-1 rounded-lg bg-[#C8FF00]/15 text-[#C8FF00]">{swRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}</button>
-                <button onClick={() => { setSwRunning(false); setSwSeconds(0); }} className="p-1 rounded-lg bg-white/5 text-slate-400"><RotateCcw className="w-3.5 h-3.5" /></button>
+          {/* Kronometre + tonaj */}
+          <section className="card p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className={`w-2.5 h-2.5 rounded-full ${swRunning ? "bg-lime animate-pulse" : "bg-slate-600"}`} />
+                <span className="text-xl font-extrabold tabular-nums">{fmtSW(swSeconds)}</span>
+                <button aria-label={swRunning ? "Duraklat" : "Başlat"} onClick={() => setSwRunning(!swRunning)}
+                  className="min-w-[48px] min-h-[48px] rounded-2xl bg-lime/15 border border-lime/30 text-lime flex items-center justify-center press">
+                  {swRunning ? <Pause size={19} /> : <Play size={19} />}
+                </button>
+                <button aria-label="Sıfırla" onClick={() => { setSwRunning(false); setSwSeconds(0); }}
+                  className="min-w-[48px] min-h-[48px] rounded-2xl bg-card2 border border-line text-slate-400 flex items-center justify-center press">
+                  <RotateCcw size={17} />
+                </button>
               </div>
-              <div className="text-right"><div className="text-[9px] text-slate-400">Anlık Tonaj</div><div className="tabular-nums text-base font-extrabold text-[#00E5FF]">{telemetry.tonnage} kg</div></div>
+              <div className="text-right">
+                <p className="label">Canlı Tonaj</p>
+                <p className="text-xl font-extrabold text-sky-300 tabular-nums">{telemetry.tonnage.toLocaleString("tr-TR")} kg</p>
+                <p className="text-[11px] text-slate-400 tabular-nums">{telemetry.done}/{telemetry.total} set</p>
+              </div>
             </div>
-            <div className="w-full h-2 bg-[#07080B] rounded-full overflow-hidden"><div className="h-full bg-gradient-to-r from-[#FF9F1C] via-[#C8FF00] to-[#00E5FF]" style={{ width: `${telemetry.pct}%` }} /></div>
-          </div>
+            <div className="mt-3"><Bar value={telemetry.pct} max={100} height={10} /></div>
+          </section>
 
+          {/* Gün seçimi */}
           <div className="grid grid-cols-4 gap-2">
             {program.map((d, i) => (
-              <button key={d.id} onClick={() => setDayIdx(i)} className={`spring-btn py-2 rounded-xl text-xs font-bold border ${dayIdx === i ? "bg-[#C8FF00] text-[#07080B] border-[#C8FF00]" : "bg-[#0F1219] border-white/10 text-slate-300"}`}><div>{d.shortDay}</div><div className="text-[10px] opacity-75">{d.code}</div></button>
+              <button key={d.id} onClick={() => setDayIdx(i)}
+                className={`min-h-[56px] rounded-2xl border font-extrabold press ${dayIdx === i ? "bg-lime text-oled border-lime shadow-glow" : "bg-card border-line text-slate-300"}`}>
+                <span className="block text-sm">{d.shortDay}</span>
+                <span className="block text-[10px] opacity-75">{d.code}</span>
+              </button>
             ))}
+          </div>
+          <div className="px-1">
+            <p className="font-extrabold">{day.code} — {day.title}</p>
+            <p className="text-xs text-slate-400 mt-0.5">{day.subtitle}</p>
           </div>
 
           {plateKg !== null && (
-            <div className="forge-card p-3 flex items-center justify-between text-xs border border-[#00E5FF]/40">
-              <span><b>{plateKg} kg</b> → Tek taraf: <b className="text-[#C8FF00]">{calcPlates(plateKg).join(" + ") || "Bar"}</b></span>
-              <button onClick={() => setPlateKg(null)} className="text-[#FF3B5C] font-bold">Kapat</button>
+            <div className="card !border-sky-400/40 p-4 flex items-center justify-between gap-3 animate-pop">
+              <p className="text-sm"><b className="tabular-nums">{plateKg} kg</b> → tek taraf: <b className="text-lime tabular-nums">{calcPlates(plateKg).join(" + ") || "sadece bar"}</b>
+                <span className="block text-[11px] text-slate-400 mt-0.5">20 kg bar varsayımı</span></p>
+              <button aria-label="Kapat" onClick={() => setPlateKg(null)} className="min-w-[48px] min-h-[48px] rounded-2xl bg-card2 flex items-center justify-center text-rose-300 press"><X size={19} /></button>
             </div>
           )}
 
-          {restLeft > 0 && (
-            <div className="forge-card p-3 flex items-center justify-between sticky top-2 z-20 border border-[#C8FF00]/50">
-              <div className="flex items-center gap-2 font-bold text-[#C8FF00] tabular-nums"><Timer className="w-5 h-5" /> {Math.floor(restLeft / 60)}:{String(restLeft % 60).padStart(2, "0")}</div>
-              <div className="flex gap-2"><button onClick={() => setRestLeft(restLeft + 30)} className="text-xs px-2 py-1 rounded-lg bg-[#161B26]">+30s</button><button onClick={() => setRestLeft(0)} className="text-xs px-2 py-1 rounded-lg bg-[#FF3B5C]/20 text-[#FF3B5C]">Kapat</button></div>
+          {msg && (
+            <div className="rounded-3xl p-4 bg-lime/10 border border-lime/40 text-lime text-[13px] font-bold flex items-start gap-2.5 animate-pop">
+              <Trophy size={19} className="shrink-0 mt-0.5" /><span className="leading-relaxed">{msg}</span>
             </div>
           )}
 
-          {msg && <div className="rounded-2xl p-3 bg-[#C8FF00]/15 border border-[#C8FF00]/40 text-[#C8FF00] text-xs font-bold flex items-center gap-2"><Trophy className="w-4 h-4" />{msg}</div>}
-
-          <div className="space-y-3">
+          {/* Egzersiz kartları */}
+          <div className="space-y-3.5">
             {day.exercises.map((ex, exIdx) => {
               const histList = history[ex.name] || [];
-              const last = histList.slice(-1)[0];
-              const bestKg = Math.max(0, ...histList.flatMap((h) => h.sets.map((s) => s.kg)));
-              const best1RM = Math.max(0, ...histList.flatMap((h) => h.sets.map((s) => calc1RM(s.kg, s.r))));
-              const plan = getTargetPlan(ex, histList, profile.deloadMode);
+              const last = [...histList].sort((a, b) => a.date.localeCompare(b.date)).slice(-1)[0];
+              const { bestKg, best1RM } = exerciseBest(histList);
+              const plan = overloadSuggestion(ex, histList, { deload: profile.deloadMode });
               const cur = setsMap[ex.name] || [];
+              const allDone = cur.length > 0 && cur.every((s) => s.done);
+              const kgStep = ex.type === "compound" ? 2.5 : 1.25;
               return (
-                <div key={ex.id} className={`forge-card p-4 space-y-2.5 ${cur.length > 0 && cur.every((s) => s.done) ? "all-done" : ""}`}>
+                <section key={ex.id} className={`card p-4 space-y-3 ${allDone ? "!border-lime/50" : ""}`}>
                   <div className="flex justify-between items-start gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10px] font-bold bg-[#C8FF00]/15 text-[#C8FF00] px-2 py-0.5 rounded-full">{ex.muscle}</span>
-                        {bestKg > 0 && <span className="pr-pulse text-[10px] font-bold bg-[#FF3B5C]/20 text-[#FF3B5C] px-2 py-0.5 rounded-full flex items-center gap-1"><Flame className="w-3 h-3" /> {bestKg}kg • 1RM {best1RM}</span>}
+                        <span className="text-[10px] font-extrabold bg-lime/15 text-lime px-2 py-1 rounded-full">{ex.muscle}</span>
+                        <span className="text-[10px] font-bold bg-card2 text-slate-400 px-2 py-1 rounded-full">{ex.type === "compound" ? "Compound • 150sn" : "İzolasyon • 90sn"}</span>
+                        {bestKg > 0 && (
+                          <span className="text-[10px] font-extrabold bg-rose-400/15 text-rose-300 px-2 py-1 rounded-full flex items-center gap-1">
+                            <Flame size={11} /> PR {bestKg}kg • 1RM {best1RM}
+                          </span>
+                        )}
                       </div>
-                      <h3 className="font-bold text-sm text-white mt-1">{ex.name}</h3>
+                      <h3 className="font-extrabold text-[15px] mt-1.5 leading-snug">{ex.name}</h3>
+                      <p className="text-[11px] text-slate-400 mt-0.5">{ex.target} • {ex.cue}</p>
                     </div>
                     <div className="flex gap-1.5 shrink-0">
-                      <button onClick={() => setPlateKg(plan.targetKg)} className="p-2 rounded-xl bg-[#161B26] text-[#FF9F1C]"><Disc className="w-4 h-4" /></button>
-                      <button onClick={() => ex.alts[0] && swapAlt(exIdx, ex.alts[0])} className="p-2 rounded-xl bg-[#161B26] text-[#00E5FF]"><RefreshCw className="w-4 h-4" /></button>
+                      <button aria-label="Plaka hesabı" onClick={() => setPlateKg(plan.targetKg)}
+                        className="min-w-[48px] min-h-[48px] rounded-2xl bg-card2 border border-line text-amber-300 flex items-center justify-center press"><Disc size={19} /></button>
+                      <button aria-label="Alternatif egzersiz" onClick={() => setAltMenu(altMenu === exIdx ? null : exIdx)}
+                        className="min-w-[48px] min-h-[48px] rounded-2xl bg-card2 border border-line text-sky-300 flex items-center justify-center press"><RefreshCw size={18} /></button>
                     </div>
                   </div>
 
-                  {/* Ayrı HEDEF Set/Tekrar ve Hedef Ağırlık Kutusu */}
-                  <div className={`grid grid-cols-2 gap-2 p-2.5 rounded-xl border ${plan.status === "up" ? "bg-[#C8FF00]/10 border-[#C8FF00]/40" : "bg-[#07080B]/80 border-white/10"}`}>
-                    <div>
-                      <p className="text-[9px] text-slate-400 font-bold flex items-center gap-1"><Target className="w-3 h-3 text-[#00E5FF]" /> HEDEF SET × TEKRAR</p>
-                      <p className="tabular-nums text-xs font-extrabold text-white mt-0.5">{plan.targetSets} × {plan.minR}–{plan.maxR} tekrar</p>
+                  {altMenu === exIdx && (
+                    <div className="bg-oled/70 border border-line rounded-2xl p-2 space-y-1 animate-pop">
+                      <p className="label px-2 pt-1">Alternatifle değiştir</p>
+                      {(ex.alts || []).map((alt) => (
+                        <button key={alt} onClick={() => swapAlt(exIdx, alt)}
+                          className="w-full min-h-[48px] text-left px-3 rounded-xl text-sm font-semibold hover:bg-card2 press">{alt}</button>
+                      ))}
+                      {!(ex.alts || []).length && <p className="text-xs text-slate-400 px-2 py-2">Alternatif tanımlı değil.</p>}
                     </div>
-                    <div className="text-right">
-                      <p className="text-[9px] text-slate-400 font-bold flex items-center justify-end gap-1">
-                        {plan.status === "up" && <TrendingUp className="w-3 h-3 text-[#C8FF00]" />} HEDEF AĞIRLIK
+                  )}
+
+                  {/* Makina hedefi */}
+                  <div className={`rounded-2xl border p-3 ${plan.status === "up" ? "bg-lime/[0.08] border-lime/40" : "bg-oled/60 border-line"}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-extrabold flex items-center gap-1.5 text-slate-300">
+                        <Target size={14} className="text-sky-300" /> HEDEF {plan.targetSets} × {plan.minR}-{plan.maxR}
                       </p>
-                      <p className="tabular-nums text-xs font-extrabold text-[#C8FF00] mt-0.5">
-                        {plan.targetKg} kg {plan.deltaKg > 0 ? `(+${plan.deltaKg})` : ""}
+                      <p className="text-sm font-extrabold text-lime tabular-nums flex items-center gap-1">
+                        {plan.status === "up" && <TrendingUp size={15} />}
+                        {plan.targetKg} kg × {plan.targetRep}{plan.deltaKg > 0 ? ` (+${plan.deltaKg})` : ""}
                       </p>
                     </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed mt-1.5">{plan.message}</p>
+                    {last && (
+                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                        Son ({last.date}): {last.sets.map((s) => `${s.kg}×${s.r}`).join(" • ")}
+                      </p>
+                    )}
                   </div>
 
-                  {last && <div className="text-[10px] text-slate-400 bg-[#07080B]/60 px-3 py-1.5 rounded-xl tabular-nums"><b>Son ({last.date}):</b> {last.sets.map((s) => `${s.kg}×${s.r}`).join(" • ")}</div>}
+                  {/* Setler */}
+                  {cur.map((s, si) => {
+                    const isPR = !s.warmup && bestKg > 0 && Number(s.kg) > bestKg;
+                    return (
+                      <div key={si} className={`rounded-2xl border p-2.5 space-y-2 ${s.done ? "bg-lime/[0.06] border-lime/35" : "bg-oled/50 border-line"}`}>
+                        <div className="flex items-center gap-2">
+                          <button onClick={() => updSet(ex, si, { warmup: !s.warmup })}
+                            className={`min-w-[52px] min-h-[48px] rounded-xl text-[10px] font-extrabold press ${s.warmup ? "bg-amber-400/20 text-amber-300" : "bg-sky-400/15 text-sky-300"}`}>
+                            {s.warmup ? "ISINMA" : `SET ${si + 1}`}
+                          </button>
+                          <div className="flex-1">
+                            <Stepper value={s.kg} step={kgStep} decimals={2} suffix="kg" accent={isPR}
+                              onChange={(v) => updSet(ex, si, { kg: v })} />
+                          </div>
+                          <span className="text-slate-500 font-bold">×</span>
+                          <div className="w-[118px] shrink-0">
+                            <Stepper value={s.r} step={1} max={100} suffix="tekrar"
+                              onChange={(v) => updSet(ex, si, { r: v })} />
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-extrabold text-slate-500 mr-0.5">RPE</span>
+                          {RPE_OPTIONS.map((rpe) => (
+                            <button key={rpe} onClick={() => updSet(ex, si, { rpe: s.rpe === rpe ? null : rpe })}
+                              className={`min-w-[40px] min-h-[40px] rounded-xl text-xs font-extrabold border press tabular-nums ${s.rpe === rpe ? "bg-violet-400 text-oled border-violet-400" : "bg-card2 border-line text-slate-400"}`}>
+                              {rpe}
+                            </button>
+                          ))}
+                          {isPR && <span className="pr-pulse ml-1 text-[10px] font-extrabold bg-rose-400/20 text-rose-300 px-2 py-1.5 rounded-full">🏆 PR</span>}
+                          <div className="flex-1" />
+                          <button aria-label="Seti sil" onClick={() => delSet(ex.name, si)}
+                            className="min-w-[44px] min-h-[44px] rounded-xl text-rose-400 flex items-center justify-center press"><Trash2 size={17} /></button>
+                          <button aria-label={s.done ? "Tamamlandı işaretini kaldır" : "Seti tamamla"}
+                            onClick={() => updSet(ex, si, { done: !s.done })}
+                            className={`min-w-[56px] min-h-[48px] rounded-xl flex items-center justify-center press ${s.done ? "bg-lime text-oled shadow-glow" : "bg-card2 border border-line text-slate-400"}`}>
+                            <CheckCircle2 size={22} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
 
-                  {cur.map((s, si) => (
-                    <div key={si} className="grid grid-cols-12 gap-1.5 items-center text-xs">
-                      <button onClick={() => updSet(ex.name, si, "warmup", !s.warmup)} className={`col-span-2 py-2 rounded-xl font-bold text-[10px] ${s.warmup ? "bg-[#FF9F1C]/20 text-[#FF9F1C]" : "bg-[#00E5FF]/15 text-[#00E5FF]"}`}>{s.warmup ? "ISIN" : "ÇAL"}</button>
-                      <input type="number" step="0.5" value={s.kg} onChange={(e) => updSet(ex.name, si, "kg", e.target.value)} className="tabular-nums col-span-4 bg-[#07080B] border border-white/10 rounded-xl py-2 text-center font-bold text-white" />
-                      <input type="number" value={s.r} onChange={(e) => updSet(ex.name, si, "r", e.target.value)} className="tabular-nums col-span-3 bg-[#07080B] border border-white/10 rounded-xl py-2 text-center font-bold text-white" />
-                      <button onClick={() => updSet(ex.name, si, "done", !s.done)} className={`col-span-2 py-2 rounded-xl flex justify-center ${s.done ? "bg-[#C8FF00] text-[#07080B]" : "bg-[#161B26] text-slate-400"}`}><CheckCircle2 className="w-4 h-4" /></button>
-                      <button onClick={() => delSet(ex.name, si)} className="col-span-1 text-[#FF3B5C] flex justify-center"><Trash2 className="w-4 h-4" /></button>
-                    </div>
-                  ))}
-                  <button onClick={() => addSet(ex)} className="spring-btn w-full py-2 rounded-xl bg-[#161B26] border border-white/10 text-xs font-bold text-[#C8FF00] flex items-center justify-center gap-1"><Plus className="w-4 h-4" /> Set Ekle ({plan.targetKg}kg × {plan.targetRep})</button>
-                </div>
+                  <div className="grid grid-cols-[1fr_auto] gap-2">
+                    <button onClick={() => addSet(ex)}
+                      className="min-h-[52px] rounded-2xl bg-card2 border border-line text-sm font-extrabold text-lime flex items-center justify-center gap-1.5 press">
+                      <Plus size={18} /> Set Ekle
+                      <span className="text-slate-400 font-semibold tabular-nums">
+                        ({cur.length ? `${cur[cur.length - 1].kg}×${cur[cur.length - 1].r}` : `${plan.targetKg}×${plan.targetRep}`})
+                      </span>
+                    </button>
+                    {cur.length > 0 && (
+                      <button onClick={() => addSet(ex, true)} aria-label="Önceki seti kopyala"
+                        className="min-w-[56px] min-h-[52px] rounded-2xl bg-card2 border border-line text-sky-300 flex items-center justify-center press">
+                        <Copy size={18} />
+                      </button>
+                    )}
+                  </div>
+                </section>
               );
             })}
           </div>
-          <button onClick={finishWorkout} className="spring-btn w-full bg-[#C8FF00] text-[#07080B] font-extrabold py-4 rounded-2xl">ANTRENMANI TAMAMLA & KAYDET</button>
+
+          <button onClick={finishWorkout} className="btn-primary !min-h-[60px] !text-base">
+            <Trophy size={20} /> İdmanı Bitir & Kaydet
+          </button>
+          <p className="text-center text-[11px] text-slate-500">Setler taslak olarak saklanır; uygulama kapansa bile kaybolmaz.</p>
         </>
+      )}
+
+      {/* Dinlenme sayacı (sabit alt bar) */}
+      {rest && (
+        <div className="fixed bottom-24 left-0 right-0 z-40 px-4">
+          <div className="max-w-md mx-auto card !border-lime/50 p-3.5 shadow-glow animate-pop">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Timer size={22} className="text-lime shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[22px] font-extrabold leading-none tabular-nums text-lime">
+                    {Math.floor(rest.left / 60)}:{String(rest.left % 60).padStart(2, "0")}
+                  </p>
+                  <p className="text-[10px] text-slate-400 truncate mt-0.5">Dinlenme • {rest.label}</p>
+                </div>
+              </div>
+              <div className="flex gap-1.5 shrink-0">
+                <button onClick={() => setRest((r) => r && { ...r, left: r.left + 30, total: r.total + 30 })}
+                  className="min-h-[48px] px-3.5 rounded-xl bg-card2 border border-line text-xs font-extrabold press">+30sn</button>
+                <button onClick={() => { clearInterval(restRef.current); setRest(null); }}
+                  className="min-h-[48px] px-3.5 rounded-xl bg-rose-400/15 border border-rose-400/35 text-rose-300 text-xs font-extrabold press">Atla</button>
+              </div>
+            </div>
+            <div className="mt-2.5"><Bar value={rest.total - rest.left} max={rest.total} /></div>
+          </div>
+        </div>
       )}
     </div>
   );
