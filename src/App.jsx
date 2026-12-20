@@ -169,7 +169,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen max-w-md mx-auto px-4">
+    <div className="min-h-screen max-w-md mx-auto px-4 pb-28">
       {(tab === "home" || tab === "nutrition") && (
         <div className="space-y-2 mb-3 animate-fade-up">
           <div className="card !rounded-2xl px-1.5 py-1 flex items-center justify-between">
@@ -225,7 +225,7 @@ export default function App() {
       )}
 
       <nav className="fixed bottom-0 left-0 right-0 z-30">
-        <div className="max-w-md mx-auto px-3 pb-[max(env(safe-area-inset-bottom),10px)]">
+        <div className="max-w-md mx-auto px-3 pb-[max(env(safe-area-inset-bottom),14px)]">
           <div className="card !rounded-[26px] px-1.5 py-1.5 flex justify-between backdrop-blur-xl bg-card/90">
             {nav.map(([id, label, Icon]) => (
               <button key={id} onClick={() => setTab(id)}
