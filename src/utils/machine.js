@@ -32,15 +32,16 @@ export function exerciseBest(histList) {
 }
 
 /// Progressive overload önerisi
-export function overloadSuggestion(ex, histList, { deload = false } = {}) {
+export function overloadSuggestion(ex, histList, { deload = false, factor = 1 } = {}) {
   const { minR, maxR } = parseRepRange(ex.repRange);
   const targetSets = Number(ex.sets) || 3;
   const sorted = [...(histList || [])].sort((a, b) => a.date.localeCompare(b.date));
   const last = sorted[sorted.length - 1];
   const work = last ? workSetsOf(last) : [];
   if (!last || !work.length) {
+    const firstKg = ex.homeKg ? Math.round(ex.homeKg * factor * 2) / 2 : 20;
     return {
-      status: "first", targetSets, minR, maxR, targetKg: 20, targetRep: minR, deltaKg: 0,
+      status: "first", targetSets, minR, maxR, targetKg: firstKg, targetRep: minR, deltaKg: 0,
       lastDate: null, lastSets: [],
       message: "İlk kayıt: rahat bir ağırlıkla başla, formu kilitle. Sonraki idmanda makina buradan hesaplayacak.",
     };
@@ -55,10 +56,11 @@ export function overloadSuggestion(ex, histList, { deload = false } = {}) {
   let message = hitAll
     ? `Geçen sefer tüm setler ${maxR} tekrarı vurdu → +${step} kg. ${targetKg} kg ile ${minR} tekrardan başla.`
     : `Aynı ağırlık: ${topKg} kg. Toplam tekrarı ${totalReps} → ${totalReps + 1}-${totalReps + 2} yap, üst aralığı (${maxR}) kovala.`;
-  if (deload) {
-    targetKg = Math.round((targetKg * 0.7) / 0.5) * 0.5;
+  const f = deload ? 0.7 : factor;
+  if (f < 1) {
+    targetKg = Math.round((targetKg * f) / 0.5) * 0.5;
     status = "deload";
-    message = `Deload haftası: %70 ağırlık (${targetKg} kg), tekrarlar rahat, RPE 6'yı geçme.`;
+    message = `Kademeli yük: %${Math.round(f * 100)} ağırlık (${targetKg} kg), tekrarlar rahat, RPE 7'yi geçme.`;
   }
   return { status, targetSets, minR, maxR, targetKg, targetRep, deltaKg: hitAll ? step : 0, lastDate: last.date, lastSets: last.sets, message };
 }

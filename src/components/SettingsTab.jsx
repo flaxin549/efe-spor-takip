@@ -9,8 +9,9 @@ import { setSilentMode } from "../utils/dnd";
 import { calcMacros, localDateKey } from "../utils/storage";
 import { calorieAdvice } from "../utils/machine";
 import { SectionTitle, Sparkline } from "./ui";
+import { LIFE_MODES, modeOf } from "../utils/modes";
 
-export default function SettingsTab({ profile, setProfile, bodyweights, setBodyweights, exportBackup, importBackup }) {
+export default function SettingsTab({ profile, setProfile, applyLifeMode, bodyweights, setBodyweights, exportBackup, importBackup }) {
   const [status, setStatus] = useState(null); // {ok, text}
   const [newKg, setNewKg] = useState(profile.weight);
   const [newWaist, setNewWaist] = useState("");
@@ -59,7 +60,7 @@ export default function SettingsTab({ profile, setProfile, bodyweights, setBodyw
   const enableAuto = async () => {
     try {
       const res = await requestAllPermissions();
-      await scheduleDailyCheckins(profile.checkinTime, profile.nightPrepTime, profile.classEndTime);
+      await scheduleDailyCheckins(profile.checkinTime, profile.nightPrepTime, profile.classEndTime, profile.lifeMode);
       say(`Bildirim izni: ${res.notifications ? "var" : "yok"}, konum: ${res.location ? "var" : "yok"}. Alarmlar kuruldu (${profile.checkinTime} check-in, ${profile.nightPrepTime} gece hazırlığı).`, res.notifications);
     } catch (e) {
       say(`Alarm kurulamadı: ${e.message || e}`, false);
@@ -104,6 +105,24 @@ export default function SettingsTab({ profile, setProfile, bodyweights, setBodyw
           <span className="leading-relaxed">{status.text}</span>
         </div>
       )}
+
+      {/* Yaşam modu */}
+      <section className="card p-4 space-y-3">
+        <SectionTitle icon={MoonStar}>Yaşam Modu</SectionTitle>
+        <p className="text-[11px] text-slate-400 leading-relaxed">
+          Düzenin değişince buradan veya PT AI'ya söyleyerek değiştir: program, makrolar ve ana ekran moda uyar. Verilerin silinmez.
+          {profile.lifeModeUntil ? ` Aktif mod bitişi: ${profile.lifeModeUntil}.` : ""}
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          {Object.values(LIFE_MODES).map((m) => (
+            <button key={m.id}
+              onClick={() => { applyLifeMode?.({ mode: m.id, days: m.id === "ara" ? 30 : m.id === "hasta" ? 3 : null }); say(`Yaşam modu: ${m.label}`); }}
+              className={`min-h-[56px] rounded-2xl border font-extrabold text-[13px] px-2 press ${modeOf(profile) === m.id ? "bg-violet-400 text-oled border-violet-400" : "bg-oled/60 border-line text-slate-300"}`}>
+              {m.emoji} {m.label}
+            </button>
+          ))}
+        </div>
+      </section>
 
       {/* Profil */}
       <section className="card p-4 space-y-3.5">

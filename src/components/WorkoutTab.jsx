@@ -8,6 +8,9 @@ import { calc1RM, calcPlates, calcWeeklyMuscleSets } from "../utils/proHelpers";
 import { overloadSuggestion, exerciseBest, deloadCheck, prList, WEEKDAY_TO_DAYID } from "../utils/machine";
 import { localDateKey } from "../utils/storage";
 import { Bar, Stepper } from "./ui";
+import FocusWorkout from "./FocusWorkout";
+import { buildSessionSave } from "../utils/session";
+import { loadFactor, modeOf, LIFE_MODES } from "../utils/modes";
 
 const DRAFT_KEY = "efe_workout_draft";
 const WEEK_RHYTHM = [
@@ -29,7 +32,7 @@ function defaultDayIdx(program) {
   return 0;
 }
 
-export default function WorkoutTab({ profile, program, setProgram, history, setHistory, completedSessions, setCompletedSessions }) {
+export default function WorkoutTab({ profile, program, setProgram, gymProgram, history, setHistory, completedSessions, setCompletedSessions }) {
   const [dayIdx, setDayIdx] = useState(() => defaultDayIdx(program));
   const [subTab, setSubTab] = useState("workout");
   const [setsMap, setSetsMap] = useState(() => {
@@ -43,6 +46,9 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
   const [msg, setMsg] = useState("");
   const [plateKg, setPlateKg] = useState(null);
   const [altMenu, setAltMenu] = useState(null); // exIdx
+  const [focusOpen, setFocusOpen] = useState(false);
+  const factor = loadFactor(profile);
+  const lifeMode = modeOf(profile);
   const [swSeconds, setSwSeconds] = useState(0);
   const [swRunning, setSwRunning] = useState(false);
   const restRef = useRef(null);
@@ -95,7 +101,7 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
   const addSet = (ex, copyPrev = false) => {
     ensureTimer();
     const prev = setsMap[ex.name] || [];
-    const plan = overloadSuggestion(ex, history[ex.name] || [], { deload: profile.deloadMode });
+    const plan = overloadSuggestion(ex, history[ex.name] || [], { factor });
     const lastCur = prev[prev.length - 1];
     const base = copyPrev && lastCur
       ? { kg: lastCur.kg, r: lastCur.r, warmup: lastCur.warmup }
@@ -120,8 +126,9 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
   const delSet = (exName, i) => setSetsMap({ ...setsMap, [exName]: (setsMap[exName] || []).filter((_, idx) => idx !== i) });
 
   const swapAlt = (exIdx, newName) => {
-    const copy = JSON.parse(JSON.stringify(program));
-    const ex = copy[dayIdx].exercises[exIdx];
+    if (day.id > 4) { setMsg("Ev/hafif programda alternatif odak modundan seçilir."); setAltMenu(null); return; }
+    const copy = JSON.parse(JSON.stringify(gymProgram || program));
+    const ex = copy.find((d) => d.id === day.id).exercises[exIdx];
     const old = ex.name;
     ex.alts = (ex.alts || []).map((a) => (a === newName ? old : a));
     ex.name = newName;
@@ -130,15 +137,9 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
   };
 
   const finishWorkout = () => {
-    const today = localDateKey();
-    let tonnage = 0, totalSets = 0;
-    const prs = [];
-    const nextHist = { ...history };
-    const entries = Object.entries(setsMap)
-      .map(([exName, sets]) => [exName, sets.filter((s) => !s.warmup)])
-      .filter(([, sets]) => sets.length);
-    const doneCount = entries.reduce((n, [, sets]) => n + sets.filter((s) => s.done).length, 0);
-    const allCount = entries.reduce((n, [, sets]) => n + sets.length, 0);
+    const entries = Object.values(setsMap).map((sets) => sets.filter((s) => !s.warmup)).filter((s) => s.length);
+    const doneCount = entries.reduce((n, sets) => n + sets.filter((s) => s.done).length, 0);
+    const allCount = entries.reduce((n, sets) => n + sets.length, 0);
     if (!allCount) return setMsg("Önce en az 1 çalışma seti ekle.");
     let useAll = false;
     if (doneCount === 0) {
@@ -147,35 +148,28 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
     } else if (doneCount < allCount) {
       if (!window.confirm(`${allCount - doneCount} set işaretlenmedi; sadece tamamlanan ${doneCount} set kaydedilecek. Onaylıyor musun?`)) return;
     }
-    entries.forEach(([exName, sets]) => {
-      const workSets = (useAll ? sets : sets.filter((s) => s.done))
-        .filter((s) => Number(s.kg) > 0 && Number(s.r) > 0);
-      if (!workSets.length) return;
-      const { bestKg, best1RM } = exerciseBest(history[exName] || []);
-      const newBestKg = Math.max(...workSets.map((s) => Number(s.kg)));
-      const newBest1RM = Math.max(...workSets.map((s) => calc1RM(s.kg, s.r)));
-      if (bestKg > 0 && (newBestKg > bestKg || newBest1RM > best1RM)) prs.push(exName);
-      workSets.forEach((s) => { tonnage += Number(s.kg) * Number(s.r); totalSets += 1; });
-      const recorded = workSets.map((s) => ({ kg: Number(s.kg), r: Number(s.r), ...(s.rpe ? { rpe: Number(s.rpe) } : {}) }));
-      const list = [...(nextHist[exName] || [])];
-      const sameDay = list.findIndex((h) => h.date === today);
-      if (sameDay >= 0) list[sameDay] = { ...list[sameDay], sets: [...list[sameDay].sets, ...recorded] };
-      else list.push({ date: today, sets: recorded });
-      nextHist[exName] = list;
-    });
-    if (!totalSets) return setMsg("Kaydedilecek geçerli set yok (kg/tekrar gir).");
-    const session = {
-      date: today, dayId: day.id, title: `${day.code}: ${day.title}`,
-      tonnage: Math.round(tonnage), sets: totalSets, prs, durationSec: swSeconds,
-    };
-    setHistory(nextHist);
-    setCompletedSessions([...completedSessions, session]);
+    const res = buildSessionSave({ setsMap, day, history, completedSessions, durationSec: swSeconds, useAll });
+    if (!res.ok) return setMsg(res.message);
+    setHistory(res.history);
+    setCompletedSessions(res.sessions);
     setSetsMap({});
     setSwRunning(false);
     setSwSeconds(0);
     setRest(null);
     navigator.vibrate?.([120, 80, 200]);
-    setMsg(`İdman kaydedildi: ${session.tonnage.toLocaleString("tr-TR")} kg tonaj, ${totalSets} set${prs.length ? ` • 🏆 PR: ${prs.join(", ")}` : ""}. Makina bir sonraki hedefleri güncelledi.`);
+    setMsg(res.message);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const finishFocus = (focusSets, durationSec) => {
+    const res = buildSessionSave({ setsMap: focusSets, day, history, completedSessions, durationSec, useAll: true });
+    setFocusOpen(false);
+    if (!res.ok) return setMsg(res.message);
+    setHistory(res.history);
+    setCompletedSessions(res.sessions);
+    setSetsMap({});
+    navigator.vibrate?.([120, 80, 200]);
+    setMsg(res.message);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -300,6 +294,19 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
 
       {subTab === "workout" && (
         <>
+          {/* Odak modu başlat */}
+          <button onClick={() => setFocusOpen(true)} className="btn-primary !min-h-[64px] !text-base !rounded-3xl">
+            <Play size={22} /> Antrenmana Başla — {day.code}
+          </button>
+          <p className="text-center text-[11px] text-slate-500 -mt-1.5">
+            Tek hareket, tek set: gir → mola → sıradaki. Scroll yok.
+            {lifeMode !== "normal" ? ` Aktif mod: ${LIFE_MODES[lifeMode]?.label || lifeMode}.` : ""}
+          </p>
+          {focusOpen && (
+            <FocusWorkout day={day} profile={profile} history={history}
+              onFinish={finishFocus} onExit={() => setFocusOpen(false)} />
+          )}
+
           {/* Kronometre + tonaj */}
           <section className="card p-4">
             <div className="flex items-center justify-between gap-3">
@@ -325,7 +332,7 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
           </section>
 
           {/* Gün seçimi */}
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${program.length}, minmax(0,1fr))` }}>
             {program.map((d, i) => (
               <button key={d.id} onClick={() => setDayIdx(i)}
                 className={`min-h-[56px] rounded-2xl border font-extrabold press ${dayIdx === i ? "bg-lime text-oled border-lime shadow-glow" : "bg-card border-line text-slate-300"}`}>
@@ -359,7 +366,7 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
               const histList = history[ex.name] || [];
               const last = [...histList].sort((a, b) => a.date.localeCompare(b.date)).slice(-1)[0];
               const { bestKg, best1RM } = exerciseBest(histList);
-              const plan = overloadSuggestion(ex, histList, { deload: profile.deloadMode });
+              const plan = overloadSuggestion(ex, histList, { factor });
               const cur = setsMap[ex.name] || [];
               const allDone = cur.length > 0 && cur.every((s) => s.done);
               const kgStep = ex.type === "compound" ? 2.5 : 1.25;

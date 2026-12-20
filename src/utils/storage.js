@@ -19,11 +19,13 @@ export async function loadData(key, fallback) {
 
 export function calcMacros(profile, isTrainingDay = true) {
   const bmr = 10 * profile.weight + 6.25 * profile.height - 5 * profile.age + 5;
-  const tdee = bmr * 1.55;
+  // Yaşam modu aktivite çarpanı: ara/hastalıkta harcama düşer, evde orta, finalde uyku öncelikli
+  const act = { ara: 1.32, hasta: 1.25, ev: 1.45, final: 1.45, donus: 1.5 }[profile.lifeMode] || 1.55;
+  const tdee = bmr * act;
   let kcal = tdee;
   if (profile.goal === "cut") kcal = tdee - (isTrainingDay ? 420 : 680);
   else if (profile.goal === "bulk") kcal = tdee + (isTrainingDay ? 250 : 50);
-  const protein = Math.round(profile.weight * (isTrainingDay ? 2.15 : 1.85));
+  const protein = Math.round(profile.weight * (profile.lifeMode === "ara" || profile.lifeMode === "hasta" ? 1.9 : isTrainingDay ? 2.15 : 1.85));
   const fat = Math.round((kcal * 0.25) / 9);
   const carb = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
   const fiber = Math.round((kcal / 1000) * 14);

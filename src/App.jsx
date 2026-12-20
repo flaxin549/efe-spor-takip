@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { Home, Dumbbell, Sparkles, Utensils, Settings, ChevronLeft, ChevronRight, Undo2 } from "lucide-react";
+import { Home, Dumbbell, Sparkles, Utensils, Settings, ChevronLeft, ChevronRight, Undo2, ShoppingCart, X } from "lucide-react";
 import { DEFAULT_PROFILE, INITIAL_PROGRAM, INITIAL_BODYWEIGHTS } from "./data/programData";
 import { INITIAL_MARKET, MEAL_PLAN } from "./data/nutritionData";
 import { INITIAL_HISTORY, INITIAL_SESSIONS } from "./data/historySeed";
@@ -10,6 +10,8 @@ import WorkoutTab from "./components/WorkoutTab";
 import PTAITab from "./components/PTAITab";
 import NutritionTab from "./components/NutritionTab";
 import SettingsTab from "./components/SettingsTab";
+import MarketTab from "./components/MarketTab";
+import { effectiveProgram, modeBanner, applyLifeModePatch, modeOf } from "./utils/modes";
 
 export const EMPTY_DAY = {
   water: 0, creatine: false, cardio: false, mood: 4, sleepHours: null,
@@ -33,6 +35,8 @@ export default function App() {
   const [dailyLogs, setDailyLogs] = useState({}); // son 21 gün: { "YYYY-MM-DD": log }
   const [undoState, setUndoState] = useState(null);
   const [messages, setMessages] = useState([GREETING]);
+  const [kbOpen, setKbOpen] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
   const undoTimer = useRef(null);
 
   const activeDate = useMemo(() => new Date(Date.now() + dayOffset * 86400000), [dayOffset]);
@@ -61,6 +65,21 @@ export default function App() {
       setDailyLogs(logs);
       setLoaded(true);
     })();
+  }, []);
+
+  // Klavye: alt navigasyonu gizle, odaklanan alanı görünür tut
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const onResize = () => setKbOpen(window.innerHeight - vv.height > 150);
+    vv.addEventListener("resize", onResize);
+    const onFocus = (e) => {
+      if (/INPUT|TEXTAREA/.test(e.target?.tagName || "")) {
+        setTimeout(() => e.target.scrollIntoView({ block: "center", behavior: "smooth" }), 250);
+      }
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => { vv.removeEventListener("resize", onResize); document.removeEventListener("focusin", onFocus); };
   }, []);
 
   useEffect(() => {
@@ -110,7 +129,7 @@ export default function App() {
     for (const k of Array.isArray(idx) ? idx : []) logs[k] = await loadData("efe_daily_" + k, null);
     Object.assign(logs, dailyLogs);
     exportBackupFile({
-      version: "efe-v4", exportedAt: new Date().toISOString(),
+      version: "efe-v5", exportedAt: new Date().toISOString(),
       profile: safeProfile, program, history, completedSessions, bodyweights, market, dailyLogs: logs,
     });
   };
@@ -135,6 +154,23 @@ export default function App() {
     }
   };
 
+  const effProgram = useMemo(() => effectiveProgram(profile, program), [profile, program]);
+  const applyLifeMode = (patch) => {
+    setProfile((prev) => applyLifeModePatch(prev, patch));
+    setBannerDismissed(false);
+  };
+  useEffect(() => {
+    if (!loaded) return;
+    const m = modeOf(profile);
+    if ((m === "ara" || m === "hasta") && profile.lifeModeUntil && profile.lifeModeUntil < localDateKey()) {
+      applyLifeMode({ mode: "donus", note: "Ara bitti, kademeli dönüş" });
+    }
+    if (m === "donus" && profile.lifeModeUntil && profile.lifeModeUntil < localDateKey()) {
+      applyLifeMode({ mode: "normal" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, profile.lifeMode, profile.lifeModeUntil]);
+
   const weekDelta = useMemo(() => {
     let delta = 0;
     for (let i = 1; i <= 6; i++) {
@@ -152,8 +188,9 @@ export default function App() {
 
   const nav = [
     ["home", "Ana", Home], ["workout", "İdman", Dumbbell], ["ai", "PT AI", Sparkles],
-    ["nutrition", "Besin", Utensils], ["settings", "Ayar", Settings],
+    ["nutrition", "Besin", Utensils], ["market", "Market", ShoppingCart], ["settings", "Ayar", Settings],
   ];
+  const banner = modeBanner(profile);
   const dateLabel = dayOffset === 0 ? "Bugün" : dayOffset === -1 ? "Dün" : dayOffset === 1 ? "Yarın"
     : activeDate.toLocaleDateString("tr-TR", { day: "numeric", month: "long", weekday: "short" });
 
@@ -191,28 +228,51 @@ export default function App() {
         </div>
       )}
 
+      {banner && !bannerDismissed && (
+        <div className="rounded-3xl border border-violet-400/35 bg-violet-400/[0.08] p-4 mb-3 flex items-start gap-3 animate-fade-up">
+          <span className="text-xl leading-none mt-0.5">{banner.emoji || "🔄"}</span>
+          <div className="flex-1 min-w-0">
+            <p className="font-extrabold text-sm text-violet-200">{banner.title}</p>
+            <p className="text-xs text-slate-300 leading-relaxed mt-0.5">{banner.text}</p>
+            <div className="flex gap-2 mt-2.5">
+              {modeOf(profile) !== "donus" && (
+                <button onClick={() => applyLifeMode({ mode: "donus", note: "Geri başladı" })}
+                  className="min-h-[44px] px-4 rounded-xl bg-lime text-oled text-xs font-extrabold press">Geri Başlıyorum (%70)</button>
+              )}
+              <button onClick={() => setTab("ai")}
+                className="min-h-[44px] px-4 rounded-xl bg-card2 border border-line text-xs font-extrabold press">PT AI ile Düzenle</button>
+            </div>
+          </div>
+          <button aria-label="Kapat" onClick={() => setBannerDismissed(true)}
+            className="min-w-[40px] min-h-[40px] rounded-xl text-slate-400 flex items-center justify-center press"><X size={17} /></button>
+        </div>
+      )}
+
       <main key={tab} className="animate-fade-up">
         {tab === "home" && (
           <DashboardTab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily}
-            completedSessions={completedSessions} bodyweights={bodyweights} program={program} history={history}
+            completedSessions={completedSessions} bodyweights={bodyweights} program={effProgram} history={history}
             dailyLogs={dailyLogs} dateKey={dateKey} isToday={dayOffset === 0} onGoTab={setTab} />
         )}
         {tab === "workout" && (
-          <WorkoutTab profile={profile} program={program} setProgram={setProgram} history={history}
+          <WorkoutTab profile={profile} program={effProgram} setProgram={setProgram} gymProgram={program} history={history}
             setHistory={setHistory} completedSessions={completedSessions} setCompletedSessions={setCompletedSessions} />
         )}
         <div className={tab === "ai" ? "" : "hidden"}>
           <PTAITab profile={profile} setProfile={setProfile} bodyweights={bodyweights} setBodyweights={setBodyweights}
             todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} market={market}
-            messages={messages} setMessages={setMessages} program={program} history={history} setHistory={setHistory}
+            messages={messages} setMessages={setMessages} program={effProgram} history={history} setHistory={setHistory} applyLifeMode={applyLifeMode}
             completedSessions={completedSessions} dailyLogs={dailyLogs} dateKey={dateKey} />
         </div>
         {tab === "nutrition" && (
           <NutritionTab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily}
             market={market} setMarket={setMarket} onCopyYesterday={copyYesterday} dailyLogs={dailyLogs} />
         )}
+        {tab === "market" && (
+          <MarketTab market={market} setMarket={setMarket} profile={profile} />
+        )}
         {tab === "settings" && (
-          <SettingsTab profile={profile} setProfile={setProfile} bodyweights={bodyweights}
+          <SettingsTab profile={profile} setProfile={setProfile} applyLifeMode={applyLifeMode} bodyweights={bodyweights}
             setBodyweights={setBodyweights} exportBackup={exportBackup} importBackup={importBackup} />
         )}
       </main>
@@ -224,12 +284,12 @@ export default function App() {
         </button>
       )}
 
-      <nav className="fixed bottom-0 left-0 right-0 z-30">
+      <nav className={`fixed bottom-0 left-0 right-0 z-30 transition-transform duration-200 ${kbOpen ? "translate-y-[120%]" : ""}`}>
         <div className="max-w-md mx-auto px-3 pb-[max(env(safe-area-inset-bottom),14px)]">
           <div className="card !rounded-[26px] px-1.5 py-1.5 flex justify-between backdrop-blur-xl bg-card/90">
             {nav.map(([id, label, Icon]) => (
               <button key={id} onClick={() => setTab(id)}
-                className={`flex-1 min-h-[52px] flex flex-col items-center justify-center gap-0.5 rounded-[20px] transition-all press ${tab === id ? "bg-lime text-oled shadow-glow" : "text-slate-400"}`}>
+                className={`flex-1 min-w-0 min-h-[52px] flex flex-col items-center justify-center gap-0.5 rounded-[18px] transition-all press ${tab === id ? "bg-lime text-oled shadow-glow" : "text-slate-400"}`}>
                 <Icon size={21} strokeWidth={tab === id ? 2.6 : 2} />
                 <span className="text-[10px] font-extrabold">{label}</span>
               </button>

@@ -68,3 +68,12 @@
 .streaming-caret::after {
   content: "▍"; color: #A3E635; animation: blink 0.9s infinite; margin-left: 1px;
 }
+
+/* v3: klavye açıkken düzen kaymasın, dokunma alanları tutarlı */
+@layer base {
+  html, body { height: 100%; }
+  input, textarea, select { font-size: 16px; } /* iOS/Android otomatik zoom engeli */
+}
+@layer components {
+  .btn-primary, .btn-ghost { @apply !rounded-2xl; }
+}

@@ -15,7 +15,7 @@ export async function requestAllPermissions() {
   return results;
 }
 
-export async function scheduleDailyCheckins(checkinTime = "19:45", nightPrepTime = "22:45", classEndTime = "") {
+export async function scheduleDailyCheckins(checkinTime = "19:45", nightPrepTime = "22:45", classEndTime = "", lifeMode = "normal") {
   const [ch, cm] = checkinTime.split(":").map(Number);
   const [nh, nm] = nightPrepTime.split(":").map(Number);
   await LocalNotifications.cancel({ notifications: [{ id: 101 }, { id: 102 }, { id: 103 }] }).catch(() => {});
@@ -23,7 +23,13 @@ export async function scheduleDailyCheckins(checkinTime = "19:45", nightPrepTime
       {
         id: 101,
         title: "PT AI • Akşam Check-in",
-        body: "20:30 TRAIN HUB GYM idmanına gidiyor musun? Yorgunsan alternatif plan yapalım.",
+        body: lifeMode === "ara" || lifeMode === "hasta"
+          ? "Bugün hafif düzen: yürüyüş + protein + su. PT AI'ya gününü anlat."
+          : lifeMode === "ev"
+            ? "Ev antrenmanı zamanı: odak modunu aç, tek hareket tek set."
+            : lifeMode === "final"
+              ? "Final dönemi: 45 dk kısa idman veya yürüyüş. Uyku öncelikli."
+              : "20:30 TRAIN HUB GYM idmanına gidiyor musun? Yorgunsan alternatif plan yapalım.",
         schedule: { on: { hour: ch, minute: cm }, repeats: true, allowWhileIdle: true },
       },
       {

@@ -11,10 +11,12 @@ import { listenOnce, speak, stopSpeaking, sttSupported, ttsSupported } from "../
 const QUICK = [
   "2 haşlanmış yumurta ve 1 dilim ekmek yedim, ekle",
   "500 ml su içtim, ekle",
+  "1 ay spora gidemeyeceğim, düzenimi değiştir",
+  "Geri başlıyorum",
+  "Hastayım, ne yapayım?",
+  "Bugün zamanım az, 30 dakikalık idman ver",
+  "Bütçem yok, en ucuz protein planı yap",
   "Bugün ne kadar proteinim kaldı, en ucuz nasıl kapatırım?",
-  "Yorgunum, bugünkü idmanı hafiflet",
-  "KYK akşam yemeğinde ne seçeyim?",
-  "Finaller yaklaşıyor, idman + ders planı yap",
 ];
 
 function extractActions(text) {
@@ -31,7 +33,7 @@ function stripForDisplay(text) {
 
 export default function PTAITab({
   profile, setProfile, bodyweights, setBodyweights, todayPlan, dailyLog, setDailyLog,
-  market, messages, setMessages, program, history, setHistory, completedSessions, dailyLogs, dateKey,
+  market, messages, setMessages, program, history, setHistory, completedSessions, dailyLogs, dateKey, applyLifeMode,
 }) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -41,6 +43,7 @@ export default function PTAITab({
   const [listening, setListening] = useState(false);
   const [voiceReply, setVoiceReply] = useState(false);
   const [lastFailed, setLastFailed] = useState(null);
+  const [pendingMode, setPendingMode] = useState(null); // AI mod önerisi: onay bekler
   const fileRef = useRef();
   const endRef = useRef();
   const inputRef = useRef();
@@ -234,7 +237,16 @@ export default function PTAITab({
         history: messages, prompt: userMsg.text, imageBase64: image,
         onToken: (partial) => setStreamText(stripForDisplay(partial)),
       });
-      const applied = applyActions(extractActions(reply));
+      const actions = extractActions(reply);
+      if (actions?.setLifeMode?.mode) {
+        setPendingMode({
+          mode: String(actions.setLifeMode.mode),
+          days: Number(actions.setLifeMode.days) || null,
+          note: String(actions.setLifeMode.note || "").slice(0, 120),
+        });
+        delete actions.setLifeMode;
+      }
+      const applied = applyActions(actions);
       const cleanText = stripForDisplay(reply) || "Kaydettim.";
       setMessages([...nextMsgs, { role: "ai", text: cleanText, applied }]);
       if (voiceReply) speak(cleanText);
@@ -346,6 +358,28 @@ export default function PTAITab({
         )}
         <div ref={endRef} />
       </div>
+
+      {pendingMode && (
+        <div className="rounded-3xl border border-violet-400/40 bg-violet-400/[0.09] p-4 mb-2 animate-pop">
+          <p className="font-extrabold text-sm text-violet-200">Düzen değişikliği önerisi</p>
+          <p className="text-[13px] text-slate-200 leading-relaxed mt-1">
+            Mod: <b>{({ ara: "Ara (salon yok, hafif ev düzeni)", ev: "Ev Antrenmanı", final: "Final Dönemi (kısa idman)", hasta: "Hastalık / Dinlenme", donus: "Dönüş Haftası (%70 yük)", normal: "Normal Salon Düzeni" })[pendingMode.mode] || pendingMode.mode}</b>
+            {pendingMode.days ? ` • ${pendingMode.days} gün` : ""}
+            {pendingMode.note ? ` • ${pendingMode.note}` : ""}
+          </p>
+          <p className="text-[11px] text-slate-400 mt-1">Onaylarsan program, makrolar ve ana ekran bu moda göre değişir. Verilerin silinmez.</p>
+          <div className="grid grid-cols-2 gap-2 mt-3">
+            <button onClick={() => {
+                applyLifeMode?.({ mode: pendingMode.mode, days: pendingMode.days, note: pendingMode.note });
+                setMessages((m) => [...m, { role: "ai", text: "Düzen güncellendi. Ana ekran ve İdman sekmesi yeni moda göre; geri dönmek istersen bana 'geri başlıyorum' de.", applied: ["Yaşam modu güncellendi"] }]);
+                setPendingMode(null);
+              }}
+              className="min-h-[52px] rounded-2xl bg-lime text-oled font-extrabold text-sm press">Uygula</button>
+            <button onClick={() => setPendingMode(null)}
+              className="min-h-[52px] rounded-2xl bg-card2 border border-line font-extrabold text-sm press">Vazgeç</button>
+          </div>
+        </div>
+      )}
 
       <div className="flex gap-1.5 overflow-x-auto no-scrollbar py-2 -mx-4 px-4">
         {QUICK.map((q) => (

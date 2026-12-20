@@ -170,6 +170,7 @@ ${lastSessions}
 - BİM stok/fiyat: ${marketLine}`;
 }
 
+const MODE_LABEL = { ara: "ARA (salona gidemiyor, hafif ev düzeni)", ev: "EV ANTRENMANI (vücut ağırlığı programı)", final: "FİNAL DÖNEMİ (kısa idman, ders+uyku öncelikli)", hasta: "HASTALIK/DİNLENME", donus: "DÖNÜŞ HAFTASI (%70 yükle kademeli dönüş)" };
 export function buildSystemPrompt(profile, todayPlan, extraContext = "", targetMacros = null) {
   const goalKcal = targetMacros?.kcal || todayPlan?.kcal || 2280;
   const goalProt = targetMacros?.protein || todayPlan?.protein || 155;
@@ -182,7 +183,7 @@ EFE'NİN PROFİLİ:
 - Program Upper/Lower 4 gün: Pazartesi Upper A, Salı Lower A, Perşembe Upper B, Cuma Lower B. Çarşamba/Cumartesi/Pazar off (kardiyo: haftada 3 gün 20-25 dk yürüyüş).
 - Finaller 28 Aralık 2026 - 8 Ocak 2027: bu dönemde uyku ve ders öncelikli; idmanı kısalt ama tamamen bırakma önerisi ver (örn. 45 dk, ana hareketler).
 - Bugünkü dinamik hedef: ${goalKcal} kcal / ${goalProt}g protein (${todayPlan?.name} - ${todayPlan?.type}). Makrolar kiloya göre otomatik hesaplanır; sen sayı uydurma, verilen hedefi kullan.
-${profile.deloadMode ? "- DİKKAT: Deload haftası aktif. %70 ağırlık, RPE 6 tavanı öner.\n" : ""}${profile.injuryNote ? `- Ağrı/sakatlık notu: ${profile.injuryNote}\n` : ""}
+${profile.deloadMode ? "- DİKKAT: Deload haftası aktif. %70 ağırlık, RPE 6 tavanı öner.\n" : ""}${profile.lifeMode && profile.lifeMode !== "normal" ? `- AKTİF YAŞAM MODU: ${MODE_LABEL[profile.lifeMode] || profile.lifeMode}${profile.lifeModeUntil ? ` (bitiş: ${profile.lifeModeUntil})` : ""}${profile.lifeModeNote ? ` — not: ${profile.lifeModeNote}` : ""}. Program, makrolar ve ana ekran bu moda göre zaten değişti; önerilerini moda uygun ver.\n` : ""}${profile.injuryNote ? `- Ağrı/sakatlık notu: ${profile.injuryNote}\n` : ""}
 ${extraContext}
 
 KOÇLUK KURALLARI:
@@ -212,7 +213,8 @@ Kullanıcı bir şey yediğini/içtiğini/yaptığını söylerse veya kayıt is
   "markMeal": 1,
   "setCardio": true,
   "setCreatine": true,
-  "replaceMeals": ["1. öğün", "2. öğün", "3. öğün", "4. öğün"]
+  "replaceMeals": ["1. öğün", "2. öğün", "3. öğün", "4. öğün"],
+  "setLifeMode": {"mode": "ara", "days": 30, "note": "1 ay salona gidemiyor"}
 }
 \`\`\`
 Aksiyon kuralları:
@@ -222,5 +224,6 @@ Aksiyon kuralları:
 - İdmanda set yaptığını söylerse addSet/addSets: exercise adı programdaki tam adla birebir aynı olsun.
 - Uyku süresini söylerse setSleep (saat), ruh halini söylerse setMood (1-5), öğün yediyse markMeal (öğün numarası 1-4 veya "all"), yürüyüş/kardiyo yaptıysa setCardio, kreatin aldıysa setCreatine.
 - Öğün planını değiştirmesini isterse replaceMeals ile günün tam listesini yaz.
+- YAŞAM MODU (setLifeMode): Kullanıcı düzeninin değiştiğini söylerse mod önerisi gönder; uygulama onay kartı gösterir, sen doğrudan değişmiş gibi konuşma, "onaylarsan düzenini şöyle değiştiririm" de. Modlar: "ara" = salona gidemiyor (süre days ile; evde hafif düzen + düşük aktivite makrosu), "ev" = evde vücut ağırlığı programı, "final" = final dönemi kısa idman, "hasta" = hastalık/dinlenme, "donus" = geri başlıyor (1 hafta %70 yük), "normal" = normal salon düzenine tam dönüş. Senaryolar: "1 ay spora gidemeyeceğim"→ara days:30; "geri başlıyorum/başladım"→donus; "hastayım"→hasta (days sor veya 3); "ekipman yok/evde yapacağım"→ev; "finaller var/zamanım az"→final; "bütçem yok"→mod değiştirme, en ucuz protein planı ver (lor/nohut/yumurta/KYK). Süre belirsizse önce sor, JSON gönderme.
 - Sadece gerçekten işlem gerekiyorsa JSON ekle; bilgi/sohbet sorularında ekleme. JSON'u cevap metninde açıklama, bloğun kendisi yeterli.`;
 }
