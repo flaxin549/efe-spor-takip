@@ -18,7 +18,7 @@ function Ring({ value, max, color, size = 64, stroke = 6, children }) {
   );
 }
 
-export default function DashboardTab({ profile, todayPlan, dailyLog, setDailyLog, completedSessions, onGoWorkout, onGoPTAI }) {
+export default function DashboardTab({ profile, todayPlan, dailyLog, setDailyLog, completedSessions, market = [], onGoWorkout, onGoPTAI }) {
   const isTrainDay = todayPlan?.type === "Antrenman";
   const target = calcMacros(profile, isTrainDay);
   const readiness = calcReadiness(dailyLog, completedSessions);
@@ -141,6 +141,18 @@ export default function DashboardTab({ profile, todayPlan, dailyLog, setDailyLog
           ))}
         </div>
       </div>
+
+      {/* Öğrenci bütçesi: en ucuz protein kaynağı */}
+      {market.length > 0 && (() => {
+        const best = [...market].filter((m) => m.proteinPerPack > 0 && m.price > 0)
+          .sort((a, b) => (a.price / a.proteinPerPack) - (b.price / b.proteinPerPack))[0];
+        return best ? (
+          <div className="glass rounded-3xl p-4 text-xs flex items-center justify-between">
+            <div><p className="font-bold">Öğrenci Bütçesi</p><p className="text-slate-400 mt-0.5">En ucuz protein: {best.name}</p></div>
+            <span className="text-lime font-extrabold">{(best.price / best.proteinPerPack).toFixed(2)} TL/g</span>
+          </div>
+        ) : null;
+      })()}
 
       {/* Haftalık Özet Karne */}
       <div className="glass rounded-3xl p-4 grid grid-cols-3 gap-2 text-center text-xs">

@@ -1,16 +1,10 @@
-# React + Vite
+# Efe Spor Takip
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Kişisel spor/beslenme takip uygulaması (React + Vite + Capacitor, Android APK).
 
-Currently, two official plugins are available:
+- Sekmeler: Ana panel, Antrenman (progressive overload, dinlenme sayacı, PR), PT AI (Gemini Flash, yazılı + sesli, fotoğraf analizi), Beslenme (öğünler, barkod, BİM fiyat/stok), Ayarlar.
+- Veriler cihazda saklanır (Capacitor Preferences). JSON yedek dışa/içe aktarılabilir; API anahtarı yedeğe dahil edilmez.
+- PT AI için Ayarlar'dan ücretsiz Google AI Studio Gemini API anahtarı girilir; anahtar yalnızca cihazda durur.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+## Geliştirme
+npm install && npm run build && npx cap sync android

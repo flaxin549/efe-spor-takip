@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from "react";
-import { Send, Camera, Sparkles, Loader2, Trash2, CheckCircle2 } from "lucide-react";
+import { Send, Camera, Sparkles, Loader2, Trash2, CheckCircle2, Mic, MicOff, Volume2, VolumeX } from "lucide-react";
 import { askPTAI, buildSystemPrompt } from "../utils/gemini";
-import { calcMacros } from "../utils/storage";
+import { calcMacros, localDateKey } from "../utils/storage";
+import { listenOnce, speak, stopSpeaking, sttSupported, ttsSupported } from "../utils/speech";
 
 const QUICK = [
   "2 haşlanmış yumurta ve 1 dilim ekmek yedim, ekle",
@@ -29,6 +30,8 @@ export default function PTAITab({ profile, setProfile, bodyweights, setBodyweigh
     return () => clearInterval(iv);
   }, [loading]);
   const [imgPreview, setImgPreview] = useState(null);
+  const [listening, setListening] = useState(false);
+  const [voiceReply, setVoiceReply] = useState(false);
   const [imgBase64, setImgBase64] = useState(null);
   const fileRef = useRef();
   const endRef = useRef();
@@ -64,7 +67,7 @@ export default function PTAITab({ profile, setProfile, bodyweights, setBodyweigh
       const w = Number(act.setWeight);
       nextProfile.weight = w;
       profileChanged = true;
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDateKey();
       if (setBodyweights) {
         const list = [...(bodyweights || [])];
         const idx = list.findIndex((x) => x.date === today);
@@ -156,6 +159,7 @@ export default function PTAITab({ profile, setProfile, bodyweights, setBodyweigh
       const applied = applyActions(actions);
       const cleanText = reply.replace(/```json[\s\S]*?```/g, "").replace(/\*\*/g, "").trim();
       setMessages([...nextMsgs, { role: "ai", text: cleanText, applied }]);
+      if (voiceReply) speak(cleanText);
       setImgPreview(null); setImgBase64(null);
     } catch (err) {
       setMessages([...nextMsgs, { role: "ai", text: `⚠️ ${err.message}` }]);
@@ -205,6 +209,12 @@ export default function PTAITab({ profile, setProfile, bodyweights, setBodyweigh
       )}
 
       <div className="flex gap-2 pt-1 pb-2">
+        <button onClick={() => {
+          if (listening) return;
+          setListening(true);
+          listenOnce({ onResult: (t) => { if (t.trim()) send(t); }, onError: (e) => setMessages((m) => [...m, { role: "ai", text: "⚠️ " + e }]), onEnd: () => setListening(false) });
+        }} disabled={!sttSupported()} title={sttSupported() ? "Sesli sor" : "Ses tanıma desteklenmiyor"} className={`p-3 rounded-2xl border border-white/10 disabled:opacity-40 ${listening ? "bg-rose-500 text-white animate-pulse" : "bg-card2 text-lime"}`}>{listening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}</button>
+        <button onClick={() => { const v = !voiceReply; setVoiceReply(v); if (!v) stopSpeaking(); }} disabled={!ttsSupported()} title="Sesli cevap" className={`p-3 rounded-2xl border border-white/10 disabled:opacity-40 ${voiceReply ? "bg-lime text-oled" : "bg-card2 text-slate-300"}`}>{voiceReply ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}</button>
         <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={onFile} className="hidden" />
         <button onClick={() => fileRef.current?.click()} className="p-3 rounded-2xl bg-card2 border border-white/10 text-sky-400"><Camera className="w-5 h-5" /></button>
         <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} placeholder="Örn: 80 kiloyum / 2 yumurta yedim..." className="flex-1 bg-card border border-white/10 rounded-2xl px-4 text-sm outline-none focus:border-lime/50" />

@@ -15,12 +15,11 @@ export async function requestAllPermissions() {
   return results;
 }
 
-export async function scheduleDailyCheckins(checkinTime = "19:45", nightPrepTime = "22:45") {
+export async function scheduleDailyCheckins(checkinTime = "19:45", nightPrepTime = "22:45", classEndTime = "") {
   const [ch, cm] = checkinTime.split(":").map(Number);
   const [nh, nm] = nightPrepTime.split(":").map(Number);
-  await LocalNotifications.cancel({ notifications: [{ id: 101 }, { id: 102 }] }).catch(() => {});
-  await LocalNotifications.schedule({
-    notifications: [
+  await LocalNotifications.cancel({ notifications: [{ id: 101 }, { id: 102 }, { id: 103 }] }).catch(() => {});
+  const list = [
       {
         id: 101,
         title: "PT AI • Akşam Check-in",
@@ -33,8 +32,17 @@ export async function scheduleDailyCheckins(checkinTime = "19:45", nightPrepTime
         body: "Yulafı ıslatmayı, shaker'ı ve yarının öğününü hazırlamayı unutma!",
         schedule: { on: { hour: nh, minute: nm }, repeats: true, allowWhileIdle: true },
       },
-    ],
-  });
+  ];
+  if (/^\d{2}:\d{2}$/.test(classEndTime || "")) {
+    const [hh, mm] = classEndTime.split(":").map(Number);
+    list.push({
+      id: 103,
+      title: "Ders Bitti • PT AI",
+      body: "Öğününü işaretle, akşam idmanı öncesi su ve kreatini unutma.",
+      schedule: { on: { hour: hh, minute: mm }, repeats: true, allowWhileIdle: true },
+    });
+  }
+  await LocalNotifications.schedule({ notifications: list });
 }
 
 export async function testAlarmIn10Sec() {

@@ -4,7 +4,7 @@ import { Home, Dumbbell, Sparkles, Utensils, Settings, ChevronLeft, ChevronRight
 import { DEFAULT_PROFILE, INITIAL_PROGRAM, INITIAL_BODYWEIGHTS } from "./data/programData";
 import { INITIAL_MARKET, MEAL_PLAN } from "./data/nutritionData";
 import { INITIAL_HISTORY, INITIAL_SESSIONS } from "./data/historySeed";
-import { loadData, saveData, calcMacros } from "./utils/storage";
+import { loadData, saveData, calcMacros, localDateKey } from "./utils/storage";
 import DashboardTab from "./components/DashboardTab";
 import WorkoutTab from "./components/WorkoutTab";
 import PTAITab from "./components/PTAITab";
@@ -16,6 +16,7 @@ const EMPTY_DAY = { water: 0, creatine: false, cardio: false, mood: 4, checkedMe
 export default function App() {
   const [tab, setTab] = useState("home");
   const [loaded, setLoaded] = useState(false);
+  const [dailyLoadedKey, setDailyLoadedKey] = useState(null);
   const [dayOffset, setDayOffset] = useState(0);
   const [profile, setProfile] = useState(DEFAULT_PROFILE);
   const [program, setProgram] = useState(INITIAL_PROGRAM);
@@ -29,7 +30,7 @@ export default function App() {
   const [messages, setMessages] = useState([{ role: "ai", text: "Selam Efe! Ben PT AI. 84 → 78 kg cut hedefin, BİM bütçen ve TRAIN HUB (Pazar kapalı) saatlerin bende kayıtlı. Bugün nasıl hissediyorsun?" }]);
 
   const activeDate = new Date(Date.now() + dayOffset * 86400000);
-  const dateKey = activeDate.toISOString().slice(0, 10);
+  const dateKey = localDateKey(activeDate);
   const todayPlan = MEAL_PLAN[activeDate.getDay()] || MEAL_PLAN[1];
 
   useEffect(() => {
@@ -50,10 +51,11 @@ export default function App() {
     if (!loaded) return;
     (async () => {
       setDailyLog(await loadData("efe_daily_" + dateKey, EMPTY_DAY));
+      setDailyLoadedKey(dateKey);
       let delta = 0;
       for (let i = 1; i <= 6; i++) {
         const d = new Date(Date.now() - i * 86400000);
-        const log = await loadData("efe_daily_" + d.toISOString().slice(0, 10), null);
+        const log = await loadData("efe_daily_" + localDateKey(d), null);
         if (!log) continue;
         const plan = MEAL_PLAN[d.getDay()] || MEAL_PLAN[1];
         const target = calcMacros(profile, plan.type === "Antrenman").kcal;
@@ -72,12 +74,17 @@ export default function App() {
     saveData("efe_sessions", completedSessions);
     saveData("efe_bw", bodyweights);
     saveData("efe_market", market);
-    saveData("efe_daily_" + dateKey, dailyLog);
+    if (dailyLoadedKey === dateKey) {
+      saveData("efe_daily_" + dateKey, dailyLog);
+      loadData("efe_daily_index", []).then((idx) => {
+        if (!idx.includes(dateKey)) saveData("efe_daily_index", [...idx, dateKey].slice(-120));
+      });
+    }
     saveData("efe_auto_snapshot", { date: new Date().toISOString(), completedSessions, history, bodyweights, market });
-  }, [loaded, profile, program, history, completedSessions, bodyweights, market, dailyLog, dateKey]);
+  }, [loaded, profile, program, history, completedSessions, bodyweights, market, dailyLog, dateKey, dailyLoadedKey]);
 
   const copyYesterday = async () => {
-    const y = new Date(Date.now() + (dayOffset - 1) * 86400000).toISOString().slice(0, 10);
+    const y = localDateKey(new Date(Date.now() + (dayOffset - 1) * 86400000));
     const yl = await loadData("efe_daily_" + y, null);
     if (!yl) return;
     updateDaily({ ...dailyLog, extraFoods: [...(dailyLog.extraFoods || []), ...(yl.extraFoods || [])], customMeals: yl.customMeals || dailyLog.customMeals });
@@ -88,18 +95,29 @@ export default function App() {
     setTimeout(() => setUndoState(null), 5000);
   };
 
-  const exportBackup = () => {
-    const data = { version: "efe-v2", exportedAt: new Date().toISOString(), profile, program, history, completedSessions, bodyweights, market };
+  const exportBackup = async () => {
+    const { apiKey, ...safeProfile } = profile; // API anahtarı yedeğe ASLA girmez
+    const idx = await loadData("efe_daily_index", []);
+    const dailyLogs = {};
+    for (const k of idx) dailyLogs[k] = await loadData("efe_daily_" + k, null);
+    const data = { version: "efe-v3", exportedAt: new Date().toISOString(), profile: safeProfile, program, history, completedSessions, bodyweights, market, dailyLogs };
     exportBackupFile(data);
   };
 
-  const importBackup = (d) => {
-    if (d.program) setProgram(d.program);
-    if (d.history) setHistory(d.history);
-    if (d.completedSessions) setCompletedSessions(d.completedSessions);
-    if (d.bodyweights) setBodyweights(d.bodyweights);
-    if (d.market) setMarket(d.market);
-    if (d.profile) setProfile({ ...profile, ...d.profile });
+  const importBackup = async (d) => {
+    if (!d || typeof d !== "object" || !String(d.version || "").startsWith("efe-")) throw new Error("Geçersiz yedek");
+    if (Array.isArray(d.program)) setProgram(d.program);
+    if (d.history && typeof d.history === "object") setHistory(d.history);
+    if (Array.isArray(d.completedSessions)) setCompletedSessions(d.completedSessions);
+    if (Array.isArray(d.bodyweights)) setBodyweights(d.bodyweights);
+    if (Array.isArray(d.market)) setMarket(d.market);
+    if (d.profile && typeof d.profile === "object") { const { apiKey, ...rest } = d.profile; setProfile({ ...profile, ...rest }); }
+    if (d.dailyLogs && typeof d.dailyLogs === "object") {
+      const keys = Object.keys(d.dailyLogs).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k));
+      for (const k of keys) await saveData("efe_daily_" + k, d.dailyLogs[k]);
+      await saveData("efe_daily_index", keys.slice(-120));
+      if (d.dailyLogs[dateKey]) setDailyLog(d.dailyLogs[dateKey]);
+    }
   };
 
   const nav = [["home", "Ana", Home], ["workout", "İdman", Dumbbell], ["ai", "PT AI", Sparkles], ["nutrition", "Besin", Utensils], ["settings", "Ayar", Settings]];
@@ -123,7 +141,7 @@ export default function App() {
         </div>
       )}
 
-      {tab === "home" && <DashboardTab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} completedSessions={completedSessions} onGoWorkout={() => setTab("workout")} onGoPTAI={() => setTab("ai")} />}
+      {tab === "home" && <DashboardTab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} completedSessions={completedSessions} market={market} onGoWorkout={() => setTab("workout")} onGoPTAI={() => setTab("ai")} />}
       {tab === "workout" && <WorkoutTab profile={profile} program={program} setProgram={setProgram} history={history} setHistory={setHistory} completedSessions={completedSessions} setCompletedSessions={setCompletedSessions} />}
       <div className={tab === "ai" ? "" : "hidden"}><PTAITab profile={profile} setProfile={setProfile} bodyweights={bodyweights} setBodyweights={setBodyweights} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} market={market} messages={messages} setMessages={setMessages} /></div>
       {tab === "nutrition" && <NutritionTab todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} market={market} setMarket={setMarket} onCopyYesterday={copyYesterday} />}

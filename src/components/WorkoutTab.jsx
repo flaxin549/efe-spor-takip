@@ -58,7 +58,7 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
         if (!q.length) return;
         localStorage.setItem(SYNC_QUEUE_KEY, "[]");
         setPendingSync(0);
-        setMsg(`Senkronize edildi: ${q.length} offline kayıt.`);
+        setMsg(`${q.length} offline kayıt cihazda saklı (bulut senkronu yok).`);
       } catch {}
     };
     const onOnline = () => { setIsOnline(true); flushQueue(); };
@@ -132,13 +132,13 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
       nextHist[exName] = [...(nextHist[exName] || []), { date: today, sets: workSets.map((s) => ({ kg: Number(s.kg), r: Number(s.r) })) }];
     });
     if (!totalSets) return setMsg("Önce en az 1 çalışma seti ekle!");
-    const newSession = { date: today, dayId: day.id, title: `${day.code}: ${day.title}`, tonnage, sets: totalSets, prs, durationSec: swSeconds, synced: isOnline };
+    const newSession = { date: today, dayId: day.id, title: `${day.code}: ${day.title}`, tonnage, sets: totalSets, prs, durationSec: swSeconds, synced: false };
     setHistory(nextHist); setCompletedSessions([...completedSessions, newSession]);
     if (!isOnline) {
       try { const q = JSON.parse(localStorage.getItem(SYNC_QUEUE_KEY) || "[]"); q.push(newSession); localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(q)); setPendingSync(q.length); } catch {}
     }
     setSetsMap({}); setSwRunning(false); setSwSeconds(0);
-    setMsg(`Kaydedildi! ${tonnage} kg ${!isOnline ? "(Offline)" : "(Senk)"} ${prs.length ? `• 🏆 ${prs.join(", ")}` : ""}`);
+    setMsg(`Kaydedildi! ${tonnage} kg ${"(Yerel kayıt)"} ${prs.length ? `• 🏆 ${prs.join(", ")}` : ""}`);
   };
   const muscleSets = calcWeeklyMuscleSets(completedSessions, program, history);
   const totalTonnage = completedSessions.reduce((s, x) => s + (Number(x.tonnage) || 0), 0);
@@ -155,7 +155,7 @@ export default function WorkoutTab({ profile, program, setProgram, history, setH
           </div>
           <div className={`flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full border ${isOnline ? "bg-[#C8FF00]/10 text-[#C8FF00] border-[#C8FF00]/30" : "bg-[#FF9F1C]/15 text-[#FF9F1C] border-[#FF9F1C]/30"}`}>
             {isOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-            {isOnline ? (pendingSync ? `Senk (${pendingSync})` : "Online") : `Offline (${pendingSync})`}
+            {isOnline ? "Online" : `Offline (${pendingSync} yerel)`}
           </div>
         </div>
         <div className="grid grid-cols-7 gap-1 pt-2 border-t border-white/[0.06] text-center">

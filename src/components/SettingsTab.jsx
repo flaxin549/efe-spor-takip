@@ -3,6 +3,7 @@ import { Bell, MapPin, Download, Upload, KeyRound, ShieldCheck, Scale, Pill, Plu
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip } from "recharts";
 import { requestAllPermissions, scheduleDailyCheckins, testAlarmIn10Sec, checkGymProximity } from "../utils/automation";
 import { askPTAI } from "../utils/gemini";
+import { setSilentMode } from "../utils/dnd";
 
 export default function SettingsTab({ profile, setProfile, bodyweights, setBodyweights, exportBackup, importBackup }) {
   const [status, setStatus] = useState("");
@@ -36,7 +37,7 @@ export default function SettingsTab({ profile, setProfile, bodyweights, setBodyw
 
   const enableAuto = async () => {
     const res = await requestAllPermissions();
-    await scheduleDailyCheckins(profile.checkinTime, profile.nightPrepTime);
+    await scheduleDailyCheckins(profile.checkinTime, profile.nightPrepTime, profile.classEndTime);
     setStatus(`Bildirim: ${res.notifications ? "OK" : "Red"}, Konum: ${res.location ? "OK" : "Red"}. Alarmlar kuruldu.`);
   };
 
@@ -50,8 +51,8 @@ export default function SettingsTab({ profile, setProfile, bodyweights, setBodyw
   const onImport = (e) => {
     const f = e.target.files?.[0]; if (!f) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      try { importBackup(JSON.parse(reader.result)); setStatus("Yedek yüklendi!"); }
+    reader.onload = async () => {
+      try { await importBackup(JSON.parse(reader.result)); setStatus("Yedek yüklendi! (API anahtarı yedeğe dahil değil)"); }
       catch { setStatus("Geçersiz JSON."); }
     };
     reader.readAsText(f);
@@ -95,6 +96,12 @@ export default function SettingsTab({ profile, setProfile, bodyweights, setBodyw
         <div className="grid grid-cols-2 gap-2">
           <button onClick={enableAuto} className="bg-sky-500/20 text-sky-300 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1"><Bell className="w-3.5 h-3.5" /> İzin & Alarm Kur</button>
           <button onClick={testGeo} className="bg-card2 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1"><MapPin className="w-3.5 h-3.5 text-lime" /> Konum Test</button>
+        </div>
+        <label className="block text-xs space-y-1"><span className="text-slate-400">Ders bitiş hatırlatması (öğrenci modu)</span>
+          <input type="time" value={profile.classEndTime || ""} onChange={(e) => setProfile({ ...profile, classEndTime: e.target.value })} className="w-full bg-oled border border-white/10 rounded-xl px-2 py-1.5" /></label>
+        <div className="grid grid-cols-2 gap-2">
+          <button onClick={async () => { const r = await setSilentMode(true); setStatus(r.ok ? "Rahatsız etme açıldı (idman modu)." : "DND izni gerekli: " + (r.reason || "")); }} className="bg-card2 py-2 rounded-xl text-xs font-semibold">İdman DND Aç</button>
+          <button onClick={async () => { const r = await setSilentMode(false); setStatus(r.ok ? "Rahatsız etme kapatıldı." : "DND kapatılamadı."); }} className="bg-card2 py-2 rounded-xl text-xs font-semibold">DND Kapat</button>
         </div>
         <button onClick={() => testAlarmIn10Sec().then(() => setStatus("10 sn sonra test alarmı çalacak!"))} className="w-full bg-card2 py-2 rounded-xl text-xs text-slate-300">10 Saniye Sonra Alarm Testi</button>
       </div>
