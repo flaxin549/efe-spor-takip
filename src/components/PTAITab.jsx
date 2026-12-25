@@ -1,12 +1,15 @@
 import { useState, useRef, useEffect } from "react";
 import {
-  Send, Camera, Sparkles, Loader2, Trash2, CheckCircle2, Mic, MicOff,
+  Send, Camera, Loader2, Trash2, CheckCircle2, Mic, MicOff,
   Volume2, VolumeX, X, BarChart3, RotateCcw, AlertTriangle,
 } from "lucide-react";
 import { askPTAI, buildSystemPrompt, buildLiveContext } from "../utils/gemini";
 import { calcMacros, localDateKey } from "../utils/storage";
 import { consumedTotals, readiness, programDayForDate, weightTrend } from "../utils/machine";
 import { listenOnce, speak, stopSpeaking, sttSupported, ttsSupported } from "../utils/speech";
+import { kykContextText } from "../utils/kyk";
+import { calorieAdvice } from "../utils/machine";
+import Logo from "./Logo";
 
 const QUICK = [
   "2 haşlanmış yumurta ve 1 dilim ekmek yedim, ekle",
@@ -34,6 +37,7 @@ function stripForDisplay(text) {
 export default function PTAITab({
   profile, setProfile, bodyweights, setBodyweights, todayPlan, dailyLog, setDailyLog,
   market, messages, setMessages, program, history, setHistory, completedSessions, dailyLogs, dateKey, applyLifeMode,
+  kykMenus, kykCompliance,
 }) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -214,6 +218,9 @@ export default function PTAITab({
         todayWorkout: programDayForDate(program, new Date(dateKey + "T12:00:00")),
         sessions: completedSessions, bodyweights, readinessInfo: ready, market,
         dateLabel: new Date(dateKey + "T12:00:00").toLocaleDateString("tr-TR", { day: "numeric", month: "long", weekday: "long" }),
+      }) + "\n" + kykContextText({
+        dateKey, uploaded: kykMenus, compliance: kykCompliance,
+        ctx: { isTraining: todayPlan?.type === "Antrenman", goal: profile.goal, trendStatus: calorieAdvice(profile, bodyweights).status },
       }),
     };
   };
@@ -291,9 +298,7 @@ export default function PTAITab({
     <div className="flex flex-col h-[calc(100dvh-150px)] pb-1">
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-lime text-oled flex items-center justify-center shadow-glow shrink-0">
-            <Sparkles size={21} />
-          </div>
+          <Logo size={44} className="shrink-0 shadow-glow rounded-2xl" />
           <div className="min-w-0">
             <h2 className="font-extrabold text-[16px] leading-tight">PT AI</h2>
             <p className="text-[11px] text-slate-400 truncate">Program + makro + KYK/BİM bağlamı aktif</p>

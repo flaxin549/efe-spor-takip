@@ -9,13 +9,17 @@ import {
   machineRecommendations, weightTrend, missedCompensation,
 } from "../utils/machine";
 import { Ring, Bar, SectionTitle, Sparkline, TONE } from "./ui";
+import Logo from "./Logo";
+import { menuForDate, dayVerdicts, complianceStats } from "../utils/kyk";
+import { calorieAdvice } from "../utils/machine";
+import { ShieldAlert } from "lucide-react";
 
 const MOODS = ["😖", "😕", "😐", "🙂", "🔥"];
 const SLEEPS = [5, 6, 6.5, 7, 7.5, 8, 9];
 
 export default function DashboardTab({
   profile, todayPlan, dailyLog, setDailyLog, completedSessions, bodyweights,
-  program, history, dailyLogs, dateKey, isToday, onGoTab,
+  program, history, dailyLogs, dateKey, isToday, onGoTab, kykMenus, kykCompliance,
 }) {
   const isTrainDay = todayPlan?.type === "Antrenman";
   const target = calcMacros(profile, isTrainDay);
@@ -35,6 +39,12 @@ export default function DashboardTab({
     profile, program, history, sessions: completedSessions, bodyweights,
     dailyLog, readinessScore: ready.score, target, consumed,
   });
+  const kykDay = menuForDate(kykMenus, dateKey).day;
+  const kykVerdicts = dayVerdicts(kykDay, {
+    isTraining: isTrainDay, goal: profile.goal,
+    trendStatus: calorieAdvice(profile, bodyweights).status,
+  });
+  const kykStats = complianceStats(kykCompliance, dateKey);
   const remainingKcal = target.kcal + consumed.burned - consumed.kcal;
   const checked = dailyLog.checkedMeals || [];
   const supps = profile.supplements?.length ? profile.supplements : ["Kreatin (5g)"];
@@ -53,7 +63,8 @@ export default function DashboardTab({
     <div className="space-y-3.5 pb-32">
       {/* Başlık */}
       <div className="flex items-center justify-between pt-1">
-        <div>
+        <Logo size={52} className="shrink-0 mr-3 shadow-glow rounded-2xl" />
+        <div className="flex-1 min-w-0">
           <p className="label !text-lime">{todayPlan.name} • {todayPlan.type}{profile.deloadMode ? " • Deload" : ""}</p>
           <h1 className="text-[22px] font-extrabold leading-tight">{greeting}, {profile.name}</h1>
           <p className="text-xs text-slate-400 flex items-center gap-1 mt-0.5">
@@ -72,6 +83,25 @@ export default function DashboardTab({
           </button>
         </div>
       </div>
+
+      {/* KYK emirleri mini kart */}
+      <button onClick={() => onGoTab("nutrition")}
+        className="w-full card-lime p-4 flex items-center gap-3 text-left press">
+        <ShieldAlert size={22} className="text-lime shrink-0" />
+        <span className="flex-1 min-w-0">
+          <span className="block font-extrabold text-[14px]">KYK Emirleri</span>
+          <span className="block text-[12px] text-slate-300 leading-snug">
+            {kykVerdicts.hasMenu
+              ? `Bugün emirlerle ~${kykVerdicts.plannedKcal} kcal / ~${kykVerdicts.plannedProtein}g protein. Tatlı yok, kızartma yok.`
+              : "Bugünün menüsü yok. Aylık tabloyu yükle, emirleri çıkarayım."}
+          </span>
+        </span>
+        <span className="shrink-0 text-right">
+          <span className="block text-[11px] font-bold text-slate-400">streak</span>
+          <span className="block font-extrabold text-lime tabular-nums">{kykStats.streak} gün</span>
+        </span>
+        <ChevronRight size={18} className="text-slate-400 shrink-0" />
+      </button>
 
       {/* Hazır oluş */}
       <section className="card p-4">

@@ -8,6 +8,8 @@ import { lookupBarcode } from "../utils/proHelpers";
 import { calcMacros, localDateKey } from "../utils/storage";
 import { consumedTotals } from "../utils/machine";
 import { Bar, SectionTitle, Stepper } from "./ui";
+import KykTab from "./KykTab";
+import { ShieldAlert } from "lucide-react";
 
 function playTik() {
   try {
@@ -39,8 +41,8 @@ const QUICK_FOODS = [
   { name: "Fıstık ezmesi 1 tk", kcal: 95, protein: 4, carb: 3, fat: 8, fiber: 1 },
 ];
 
-export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog, market, setMarket, onCopyYesterday, dailyLogs = {} }) {
-  const [sub, setSub] = useState("meals");
+export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog, market, setMarket, onCopyYesterday, dailyLogs = {}, bodyweights = [], dateKey, kykMenus, setKykMenus, kykCompliance, setKykCompliance }) {
+  const [sub, setSub] = useState("kyk");
   const [food, setFood] = useState({ name: "", kcal: "", protein: "", carb: "", fat: "", fiber: "" });
   const [showMacros, setShowMacros] = useState(false);
   const [barcode, setBarcode] = useState("");
@@ -195,8 +197,8 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
         ))}
       </section>
 
-      <div className="grid grid-cols-3 gap-2">
-        {[["meals", "Öğünler", Utensils], ["market", "BİM Fiyat", ShoppingCart], ["recipes", "Tarif/Kural", BookOpen]].map(([id, label, Icon]) => (
+      <div className="grid grid-cols-4 gap-2">
+        {[["kyk", "KYK Emir", ShieldAlert], ["meals", "Öğünler", Utensils], ["market", "BİM", ShoppingCart], ["recipes", "Tarif", BookOpen]].map(([id, label, Icon]) => (
           <button key={id} onClick={() => setSub(id)}
             className={`min-h-[52px] rounded-2xl text-[13px] font-extrabold flex items-center justify-center gap-1.5 border press ${sub === id ? "bg-lime text-oled border-lime shadow-glow" : "bg-card border-line text-slate-300"}`}>
             <Icon size={16} /> {label}
@@ -235,6 +237,12 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
             <button onClick={() => setPending(null)} className="btn-ghost">Vazgeç</button>
           </div>
         </section>
+      )}
+
+      {sub === "kyk" && (
+        <KykTab profile={profile} market={market} bodyweights={bodyweights} dateKey={dateKey}
+          kykMenus={kykMenus} setKykMenus={setKykMenus}
+          compliance={kykCompliance} setCompliance={setKykCompliance} />
       )}
 
       {sub === "meals" && (

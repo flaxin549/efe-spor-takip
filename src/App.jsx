@@ -11,6 +11,7 @@ import PTAITab from "./components/PTAITab";
 import NutritionTab from "./components/NutritionTab";
 import SettingsTab from "./components/SettingsTab";
 import MarketTab from "./components/MarketTab";
+import Logo from "./components/Logo";
 import { effectiveProgram, modeBanner, applyLifeModePatch, modeOf } from "./utils/modes";
 
 export const EMPTY_DAY = {
@@ -31,6 +32,8 @@ export default function App() {
   const [completedSessions, setCompletedSessions] = useState(INITIAL_SESSIONS);
   const [bodyweights, setBodyweights] = useState(INITIAL_BODYWEIGHTS);
   const [market, setMarket] = useState(INITIAL_MARKET);
+  const [kykMenus, setKykMenus] = useState({ days: {}, months: {} });
+  const [kykCompliance, setKykCompliance] = useState({});
   const [dailyLog, setDailyLog] = useState(EMPTY_DAY);
   const [dailyLogs, setDailyLogs] = useState({}); // son 21 gün: { "YYYY-MM-DD": log }
   const [undoState, setUndoState] = useState(null);
@@ -54,6 +57,8 @@ export default function App() {
       setCompletedSessions(savedSess?.length ? savedSess : INITIAL_SESSIONS);
       setBodyweights(await loadData("efe_bw", INITIAL_BODYWEIGHTS));
       setMarket(await loadData("efe_market", INITIAL_MARKET));
+      setKykMenus(await loadData("efe_kyk_menus", { days: {}, months: {} }));
+      setKykCompliance(await loadData("efe_kyk_compliance", {}));
       const savedMsgs = await loadData("efe_pt_messages", null);
       if (Array.isArray(savedMsgs) && savedMsgs.length) setMessages(savedMsgs.slice(-40));
       const logs = {};
@@ -98,6 +103,8 @@ export default function App() {
     saveData("efe_sessions", completedSessions);
     saveData("efe_bw", bodyweights);
     saveData("efe_market", market);
+    saveData("efe_kyk_menus", kykMenus);
+    saveData("efe_kyk_compliance", kykCompliance);
     saveData("efe_pt_messages", messages.slice(-40));
     if (dailyLoadedKey === dateKey) {
       saveData("efe_daily_" + dateKey, dailyLog);
@@ -106,7 +113,7 @@ export default function App() {
         if (Array.isArray(idx) && !idx.includes(dateKey)) saveData("efe_daily_index", [...idx, dateKey].slice(-180));
       });
     }
-  }, [loaded, profile, program, history, completedSessions, bodyweights, market, messages, dailyLog, dateKey, dailyLoadedKey]);
+  }, [loaded, profile, program, history, completedSessions, bodyweights, market, kykMenus, kykCompliance, messages, dailyLog, dateKey, dailyLoadedKey]);
 
   const updateDaily = (next) => {
     setUndoState(dailyLog);
@@ -131,6 +138,7 @@ export default function App() {
     exportBackupFile({
       version: "efe-v5", exportedAt: new Date().toISOString(),
       profile: safeProfile, program, history, completedSessions, bodyweights, market, dailyLogs: logs,
+      kykMenus, kykCompliance,
     });
   };
 
@@ -141,6 +149,8 @@ export default function App() {
     if (Array.isArray(d.completedSessions)) setCompletedSessions(d.completedSessions);
     if (Array.isArray(d.bodyweights)) setBodyweights(d.bodyweights);
     if (Array.isArray(d.market)) setMarket(d.market);
+    if (d.kykMenus && typeof d.kykMenus === "object") setKykMenus({ days: d.kykMenus.days || {}, months: d.kykMenus.months || {} });
+    if (d.kykCompliance && typeof d.kykCompliance === "object") setKykCompliance(d.kykCompliance);
     if (d.profile && typeof d.profile === "object") {
       const { apiKey: _omit, ...rest } = d.profile;
       setProfile((p) => ({ ...p, ...rest })); // mevcut anahtar korunur
@@ -197,9 +207,7 @@ export default function App() {
   if (!loaded) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-3">
-        <div className="w-14 h-14 rounded-3xl bg-lime/15 border border-lime/40 flex items-center justify-center animate-pulse">
-          <Dumbbell className="w-7 h-7 text-lime" />
-        </div>
+        <div className="animate-pulse"><Logo size={72} /></div>
         <p className="text-sm font-bold text-slate-300">Makina yükleniyor…</p>
       </div>
     );
@@ -252,7 +260,8 @@ export default function App() {
         {tab === "home" && (
           <DashboardTab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily}
             completedSessions={completedSessions} bodyweights={bodyweights} program={effProgram} history={history}
-            dailyLogs={dailyLogs} dateKey={dateKey} isToday={dayOffset === 0} onGoTab={setTab} />
+            dailyLogs={dailyLogs} dateKey={dateKey} isToday={dayOffset === 0} onGoTab={setTab}
+            kykMenus={kykMenus} kykCompliance={kykCompliance} />
         )}
         {tab === "workout" && (
           <WorkoutTab profile={profile} program={effProgram} setProgram={setProgram} gymProgram={program} history={history}
@@ -262,11 +271,14 @@ export default function App() {
           <PTAITab profile={profile} setProfile={setProfile} bodyweights={bodyweights} setBodyweights={setBodyweights}
             todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} market={market}
             messages={messages} setMessages={setMessages} program={effProgram} history={history} setHistory={setHistory} applyLifeMode={applyLifeMode}
-            completedSessions={completedSessions} dailyLogs={dailyLogs} dateKey={dateKey} />
+            completedSessions={completedSessions} dailyLogs={dailyLogs} dateKey={dateKey}
+            kykMenus={kykMenus} kykCompliance={kykCompliance} />
         </div>
         {tab === "nutrition" && (
           <NutritionTab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily}
-            market={market} setMarket={setMarket} onCopyYesterday={copyYesterday} dailyLogs={dailyLogs} />
+            market={market} setMarket={setMarket} onCopyYesterday={copyYesterday} dailyLogs={dailyLogs}
+            bodyweights={bodyweights} dateKey={dateKey} kykMenus={kykMenus} setKykMenus={setKykMenus}
+            kykCompliance={kykCompliance} setKykCompliance={setKykCompliance} />
         )}
         {tab === "market" && (
           <MarketTab market={market} setMarket={setMarket} profile={profile} />
