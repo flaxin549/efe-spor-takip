@@ -9,7 +9,6 @@ import { calcMacros, localDateKey } from "../utils/storage";
 import { consumedTotals } from "../utils/machine";
 import { Bar, SectionTitle, Stepper } from "./ui";
 import KykTab from "./KykTab";
-import { ShieldAlert } from "lucide-react";
 
 function playTik() {
   try {
@@ -45,6 +44,7 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
   const [sub, setSub] = useState("kyk");
   const [food, setFood] = useState({ name: "", kcal: "", protein: "", carb: "", fat: "", fiber: "" });
   const [showMacros, setShowMacros] = useState(false);
+  const [showAllMacros, setShowAllMacros] = useState(false);
   const [barcode, setBarcode] = useState("");
   const [bcLoading, setBcLoading] = useState(false);
   const [bcError, setBcError] = useState("");
@@ -57,7 +57,6 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
 
   const target = calcMacros(profile, todayPlan.type === "Antrenman");
   const consumed = consumedTotals(dailyLog, todayPlan, target);
-  const checked = dailyLog.checkedMeals || [];
 
   // Sık yenenler: son 21 günün ekstralarından frekans
   const frequent = useMemo(() => {
@@ -139,8 +138,6 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
     setBarcode("");
   };
 
-  const toggleMeal = (i) => setDailyLog({ ...dailyLog, checkedMeals: checked.includes(i) ? checked.filter((x) => x !== i) : [...checked, i] });
-
   const addManual = () => {
     if (!food.name.trim()) return;
     addFood({
@@ -186,7 +183,7 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
             </b>
           </span>
         </div>
-        {macroRows.map(([label, val, max, unit, color]) => (
+        {(showAllMacros ? macroRows : macroRows.slice(0, 2)).map(([label, val, max, unit, color]) => (
           <div key={label}>
             <div className="flex justify-between text-xs font-bold mb-1">
               <span className="text-slate-300">{label}</span>
@@ -195,10 +192,13 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
             <Bar value={val} max={max} color={color} height={9} />
           </div>
         ))}
+        <button onClick={() => setShowAllMacros(!showAllMacros)} className="text-[11px] font-bold text-sky-300 press min-h-[32px]">
+          {showAllMacros ? "Karb/yağ/lifi gizle" : "Karb / yağ / lif göster"}
+        </button>
       </section>
 
       <div className="grid grid-cols-4 gap-2">
-        {[["kyk", "KYK Emir", ShieldAlert], ["meals", "Öğünler", Utensils], ["market", "BİM", ShoppingCart], ["recipes", "Tarif", BookOpen]].map(([id, label, Icon]) => (
+        {[["kyk", "Öğünler", Utensils], ["meals", "Ekle", Plus], ["market", "BİM", ShoppingCart], ["recipes", "Tarif", BookOpen]].map(([id, label, Icon]) => (
           <button key={id} onClick={() => setSub(id)}
             className={`min-h-[52px] rounded-2xl text-[13px] font-extrabold flex items-center justify-center gap-1.5 border press ${sub === id ? "bg-lime text-oled border-lime shadow-glow" : "bg-card border-line text-slate-300"}`}>
             <Icon size={16} /> {label}
@@ -242,46 +242,31 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
       {sub === "kyk" && (
         <KykTab profile={profile} market={market} bodyweights={bodyweights} dateKey={dateKey}
           kykMenus={kykMenus} setKykMenus={setKykMenus}
-          compliance={kykCompliance} setCompliance={setKykCompliance} />
+          compliance={kykCompliance} setCompliance={setKykCompliance}
+          dailyLog={dailyLog} setDailyLog={setDailyLog} />
       )}
 
       {sub === "meals" && (
         <div className="space-y-3.5 animate-fade-up">
-          <section className="card p-4 space-y-2">
-            <SectionTitle icon={Utensils} right={
-              <button onClick={onCopyYesterday} className="chip !min-h-[40px] !text-sky-300">
-                <Copy size={14} /> Dünü Kopyala
+          {(todayPlan.nightPrep || []).length > 0 && (
+            <section className="card p-4 space-y-1">
+              <SectionTitle>🌙 Gece Hazırlığı</SectionTitle>
+              {todayPlan.nightPrep.map((n, i) => {
+                const done = (dailyLog.prepDone || []).includes(i);
+                return (
+                  <button key={i} onClick={() => setDailyLog({
+                    ...dailyLog,
+                    prepDone: done ? dailyLog.prepDone.filter((x) => x !== i) : [...(dailyLog.prepDone || []), i],
+                  })} className={`w-full min-h-[44px] text-left text-[13px] flex items-center gap-2 press ${done ? "text-violet-300 line-through" : "text-slate-200"}`}>
+                    <CheckCircle2 size={16} className={done ? "text-violet-300" : "text-slate-600"} /> {n}
+                  </button>
+                );
+              })}
+              <button onClick={onCopyYesterday} className="chip !min-h-[40px] !text-sky-300 mt-1">
+                <Copy size={14} /> Dünün işaretlerini kopyala
               </button>
-            }>
-              {todayPlan.name} Planı{dailyLog.customMeals?.length ? <span className="text-[10px] text-lime font-bold ml-1.5">PT AI</span> : null}
-            </SectionTitle>
-            {consumed.mealsList.map((meal, i) => {
-              const done = checked.includes(i);
-              return (
-                <button key={i} onClick={() => toggleMeal(i)}
-                  className={`w-full min-h-[56px] text-left p-3 rounded-2xl text-[13px] flex items-start gap-2.5 border press ${done ? "bg-lime/10 border-lime/35 text-lime" : "bg-oled/60 border-line text-slate-200"}`}>
-                  <CheckCircle2 size={20} className={`shrink-0 mt-0.5 ${done ? "text-lime" : "text-slate-600"}`} />
-                  <span className="flex-1 leading-snug"><b>{i + 1}. Öğün:</b> {meal}</span>
-                </button>
-              );
-            })}
-            {(todayPlan.nightPrep || []).length > 0 && (
-              <div className="bg-violet-400/[0.07] border border-violet-400/25 rounded-2xl p-3.5">
-                <p className="text-xs font-extrabold text-violet-300">Gece Hazırlığı</p>
-                {todayPlan.nightPrep.map((n, i) => {
-                  const done = (dailyLog.prepDone || []).includes(i);
-                  return (
-                    <button key={i} onClick={() => setDailyLog({
-                      ...dailyLog,
-                      prepDone: done ? dailyLog.prepDone.filter((x) => x !== i) : [...(dailyLog.prepDone || []), i],
-                    })} className={`w-full min-h-[44px] text-left text-xs flex items-center gap-2 press ${done ? "text-violet-300 line-through" : "text-slate-200"}`}>
-                      <CheckCircle2 size={16} className={done ? "text-violet-300" : "text-slate-600"} /> {n}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+            </section>
+          )}
 
           {/* Hızlı ekleme */}
           <section className="card p-4 space-y-3">
