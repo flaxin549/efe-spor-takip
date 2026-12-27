@@ -43,13 +43,15 @@ export default function FocusWorkout({ day, profile, history, onFinish, onExit }
       const exercises = Array.isArray(draft.exercises) && draft.exercises.length ? draft.exercises : baseExercises;
       const setsMap = { ...draft.setsMap };
       exercises.forEach((ex) => { if (!Array.isArray(setsMap[ex.name])) setsMap[ex.name] = defaultSets(ex); });
+      const exIdx = Math.min(Math.max(0, draft.exIdx || 0), exercises.length - 1);
+      const curLen = (setsMap[exercises[exIdx]?.name] || []).length;
       return {
-        exercises, setsMap,
-        exIdx: Math.min(Math.max(0, draft.exIdx || 0), exercises.length - 1),
-        setIdx: Math.max(0, draft.setIdx || 0),
+        exercises, setsMap, exIdx,
+        setIdx: Math.min(Math.max(0, draft.setIdx || 0), Math.max(0, curLen - 1)),
         skipped: Array.isArray(draft.skipped) ? draft.skipped : [],
         phase: draft.phase === "summary" ? "summary" : "exercise",
-        startedAt: draft.startedAt || Date.now(),
+        // Sabah yarim kalan taslak aksam acilirsa sure sisirmesin
+        startedAt: draft.startedAt && Date.now() - draft.startedAt < 3 * 3600000 ? draft.startedAt : Date.now(),
       };
     }
     const setsMap = {};
@@ -87,15 +89,26 @@ export default function FocusWorkout({ day, profile, history, onFinish, onExit }
     } catch { /* depolama yok */ }
   }, [setsMap, exIdx, setIdx, exercises, skipped, phase, day.id]);
 
+  const goNext = (target) => {
+    setRest(null);
+    setShowAlts(false);
+    if (!target) { setPhase("summary"); return; }
+    setExIdx(target.exIdx);
+    setSetIdx(target.setIdx);
+    setPhase("exercise");
+  };
+
   // --- mola sayacı: bitince titre + sıradaki sete/harekete geç ---
   useEffect(() => {
     if (phase !== "rest" || !rest) return;
-    if (rest.left <= 0) {
-      navigator.vibrate?.([250, 120, 250, 120, 400]);
-      goNext(rest.next);
-      return;
-    }
-    const t = setTimeout(() => setRest((r) => (r ? { ...r, left: r.left - 1 } : r)), 1000);
+    const t = setTimeout(() => {
+      if (rest.left <= 1) {
+        navigator.vibrate?.([250, 120, 250, 120, 400]);
+        goNext(rest.next);
+      } else {
+        setRest((r) => (r ? { ...r, left: r.left - 1 } : r));
+      }
+    }, 1000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, rest]);
@@ -108,10 +121,11 @@ export default function FocusWorkout({ day, profile, history, onFinish, onExit }
   const totals = useMemo(() => {
     let done = 0, total = 0, tonnage = 0;
     exercises.forEach((e, i) => {
-      if (skipped.includes(i)) return;
       (setsMap[e.name] || []).forEach((s) => {
-        total += 1;
-        if (s.done) { done += 1; tonnage += (Number(s.kg) || 0) * (Number(s.r) || 0); }
+        // Atlanan hareketin yapilmis seti gercek is; totala da done'a da girer.
+        // Yapilmamis atlanan setler totala girmez (ozet/confirm tutarli olsun).
+        if (s.done) { done += 1; total += 1; tonnage += (Number(s.kg) || 0) * (Number(s.r) || 0); }
+        else if (!skipped.includes(i)) total += 1;
       });
     });
     return { done, total, tonnage: Math.round(tonnage) };
@@ -136,15 +150,6 @@ export default function FocusWorkout({ day, profile, history, onFinish, onExit }
       if (idx >= 0) return { exIdx: i, setIdx: idx };
     }
     return null;
-  };
-
-  const goNext = (target) => {
-    setRest(null);
-    setShowAlts(false);
-    if (!target) { setPhase("summary"); return; }
-    setExIdx(target.exIdx);
-    setSetIdx(target.setIdx);
-    setPhase("exercise");
   };
 
   const finishSet = () => {
@@ -206,7 +211,11 @@ export default function FocusWorkout({ day, profile, history, onFinish, onExit }
   const saveAndFinish = () => {
     const undone = totals.total - totals.done;
     if (totals.done === 0) {
-      if (!window.confirm("Hiç set tamamlanmamış. Yine de kaydetmeden bitirilsin mi?")) return;
+      if (!window.confirm("Hiç set tamamlanmamış. Kaydetmeden bitirilsin mi? Taslak silinir.")) return;
+      finishedRef.current = true;
+      try { localStorage.removeItem(DRAFT_KEY); } catch { /* yoksay */ }
+      onFinish?.(null, 0);
+      return;
     } else if (undone > 0) {
       if (!window.confirm(`${undone} set tamamlanmadı; sadece tamamlanan ${totals.done} set kaydedilecek. Onaylıyor musun?`)) return;
     }

@@ -15,7 +15,7 @@ export function listenOnce({ onResult, onError, onEnd }) {
   rec.onresult = (e) => onResult?.(e.results?.[0]?.[0]?.transcript || "");
   rec.onerror = (e) => onError?.(e.error === "not-allowed" ? "Mikrofon izni verilmedi." : "Ses anlaşılamadı, tekrar dene.");
   rec.onend = () => onEnd?.();
-  try { rec.start(); } catch { onError?.("Mikrofon başlatılamadı."); return null; }
+  try { rec.start(); } catch { onError?.("Mikrofon başlatılamadı."); onEnd?.(); return null; }
   return rec;
 }
 export function speak(text) {

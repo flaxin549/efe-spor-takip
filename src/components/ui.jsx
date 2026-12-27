@@ -95,11 +95,3 @@ export function Sparkline({ points, height = 56, color = "#A3E635", targetKg = n
     </svg>
   );
 }
-
-export const TONE = {
-  lime: "border-lime/30 bg-lime/[0.07] text-lime",
-  amber: "border-amber-400/30 bg-amber-400/[0.07] text-amber-300",
-  rose: "border-rose-400/30 bg-rose-400/[0.07] text-rose-300",
-  sky: "border-sky-400/30 bg-sky-400/[0.07] text-sky-300",
-  violet: "border-violet-400/30 bg-violet-400/[0.07] text-violet-300",
-};

@@ -15,9 +15,11 @@ export async function requestAllPermissions() {
   return results;
 }
 
+const validTime = (t, fallback) => (/^\d{2}:\d{2}$/.test(t || "") ? t : fallback);
+
 export async function scheduleDailyCheckins(checkinTime = "19:45", nightPrepTime = "22:45", classEndTime = "", lifeMode = "normal") {
-  const [ch, cm] = checkinTime.split(":").map(Number);
-  const [nh, nm] = nightPrepTime.split(":").map(Number);
+  const [ch, cm] = validTime(checkinTime, "19:45").split(":").map(Number);
+  const [nh, nm] = validTime(nightPrepTime, "22:45").split(":").map(Number);
   await LocalNotifications.cancel({ notifications: [{ id: 101 }, { id: 102 }, { id: 103 }] }).catch(() => {});
   const list = [
       {

@@ -7,7 +7,8 @@ import { askPTAI, buildSystemPrompt, buildLiveContext } from "../utils/gemini";
 import { calcMacros, localDateKey } from "../utils/storage";
 import { consumedTotals, readiness, programDayForDate, weightTrend } from "../utils/machine";
 import { listenOnce, speak, stopSpeaking, sttSupported, ttsSupported } from "../utils/speech";
-import { kykContextText } from "../utils/kyk";
+import { kykContextText, kykConsumedTotals } from "../utils/kyk";
+import { MEAL_PLAN } from "../data/nutritionData";
 import { calorieAdvice } from "../utils/machine";
 import Logo from "./Logo";
 
@@ -44,6 +45,7 @@ export default function PTAITab({
   const [streamText, setStreamText] = useState("");
   const [imgPreview, setImgPreview] = useState(null);
   const [imgBase64, setImgBase64] = useState(null);
+  const [imgMime, setImgMime] = useState("image/jpeg");
   const [listening, setListening] = useState(false);
   const [voiceReply, setVoiceReply] = useState(false);
   const [lastFailed, setLastFailed] = useState(null);
@@ -58,7 +60,7 @@ export default function PTAITab({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => { setImgPreview(reader.result); setImgBase64(String(reader.result).split(",")[1]); };
+    reader.onload = () => { setImgPreview(reader.result); setImgBase64(String(reader.result).split(",")[1]); setImgMime(file.type || "image/jpeg"); };
     reader.readAsDataURL(file);
     e.target.value = "";
   };
@@ -71,10 +73,11 @@ export default function PTAITab({
     let nextProfile = { ...profile };
     let profileChanged = false;
     let dailyChanged = false;
+    const nn = (v) => Math.max(0, Math.round(Number(v) || 0));
     const cleanFood = (f) => ({
       name: String(f.name || "Yemek").slice(0, 80),
-      kcal: Math.round(Number(f.kcal) || 0), protein: Math.round(Number(f.protein) || 0),
-      carb: Math.round(Number(f.carb) || 0), fat: Math.round(Number(f.fat) || 0), fiber: Math.round(Number(f.fiber) || 0),
+      kcal: nn(f.kcal), protein: nn(f.protein),
+      carb: nn(f.carb), fat: nn(f.fat), fiber: nn(f.fiber),
     });
 
     if (Number(act.setWeight) > 30 && Number(act.setWeight) < 250) {
@@ -142,9 +145,10 @@ export default function PTAITab({
       dailyChanged = true;
     }
     if (Number(act.addWaterMl) !== 0 && !isNaN(Number(act.addWaterMl))) {
-      next.water = Math.min(8000, Math.max(0, (next.water || 0) + Number(act.addWaterMl)));
+      const delta = Math.max(-8000, Math.min(8000, Number(act.addWaterMl)));
+      next.water = Math.min(8000, Math.max(0, (next.water || 0) + delta));
       dailyChanged = true;
-      logs.push(`${Number(act.addWaterMl) > 0 ? "+" : ""}${act.addWaterMl} ml su (toplam ${(next.water / 1000).toFixed(2)}L)`);
+      logs.push(`${delta > 0 ? "+" : ""}${delta} ml su (toplam ${(next.water / 1000).toFixed(2)}L)`);
     }
     if (Number(act.setSleep) > 0 && Number(act.setSleep) <= 16) {
       next.sleepHours = Number(act.setSleep);
@@ -203,9 +207,16 @@ export default function PTAITab({
     return logs;
   };
 
+  const kykCtxFor = (plan) => ({
+    isTraining: plan?.type === "Antrenman", goal: profile.goal,
+    trendStatus: calorieAdvice(profile, bodyweights).status,
+  });
   const buildContext = () => {
     const target = calcMacros(profile, todayPlan?.type === "Antrenman");
-    const consumed = consumedTotals(dailyLog, todayPlan, target);
+    const kykTotals = kykConsumedTotals({
+      kykMenus, compliance: kykCompliance, dateKey, plan: todayPlan, ctx: kykCtxFor(todayPlan),
+    });
+    const consumed = consumedTotals(dailyLog, todayPlan, target, kykTotals);
     const ready = readiness({
       dailyLog, sessions: completedSessions,
       proteinPct: target.protein ? consumed.protein / target.protein : 0,
@@ -219,9 +230,10 @@ export default function PTAITab({
         sessions: completedSessions, bodyweights, readinessInfo: ready, market,
         dateLabel: new Date(dateKey + "T12:00:00").toLocaleDateString("tr-TR", { day: "numeric", month: "long", weekday: "long" }),
       }) + "\n" + kykContextText({
-        dateKey, uploaded: kykMenus, compliance: kykCompliance,
-        ctx: { isTraining: todayPlan?.type === "Antrenman", goal: profile.goal, trendStatus: calorieAdvice(profile, bodyweights).status },
-      }),
+        dateKey, uploaded: kykMenus, compliance: kykCompliance, ctx: kykCtxFor(todayPlan),
+      }) + (kykTotals.hasAny
+        ? `\n- KYK "Uydum" toplamı sayaca işlendi: +${kykTotals.kcal} kcal / +${kykTotals.protein}g protein (plan ekleri dahil, tahmini). Yukarıdaki "şu ana kadar" bu tutarı içerir; ayrıca ekleme.`
+        : ""),
     };
   };
 
@@ -231,6 +243,14 @@ export default function PTAITab({
     if ((!prompt && !image) || loading) return;
     const userMsg = { role: "user", text: prompt || "Bu fotoğrafı analiz et; yemekse porsiyonu tahmin edip ekle." };
     const nextMsgs = [...messages, userMsg];
+    if (!profile.apiKey?.trim()) {
+      setMessages([...nextMsgs, {
+        role: "ai", error: true,
+        text: "PT AI için önce Ayarlar sekmesinden ücretsiz Google AI Studio Gemini API anahtarını gir. Anahtar sadece bu cihazda saklanır. Bu arada ana ekran, KYK emirleri, idman ve market anahtarsız çalışır.",
+      }]);
+      setInput("");
+      return;
+    }
     setMessages(nextMsgs);
     setInput("");
     setLoading(true);
@@ -241,7 +261,7 @@ export default function PTAITab({
       const reply = await askPTAI({
         apiKey: profile.apiKey, model: profile.aiModel, fallbackModel: profile.aiFallbackModel,
         systemPrompt: buildSystemPrompt(profile, todayPlan, context, target),
-        history: messages, prompt: userMsg.text, imageBase64: image,
+        history: messages, prompt: userMsg.text, imageBase64: image, mimeType: imgMime,
         onToken: (partial) => setStreamText(stripForDisplay(partial)),
       });
       const actions = extractActions(reply);
@@ -275,8 +295,15 @@ export default function PTAITab({
       const k = localDateKey(d);
       const log = dailyLogs[k];
       const session = completedSessions.filter((s) => s.date === k);
+      const plan = MEAL_PLAN[d.getDay()] || MEAL_PLAN[1];
+      const kykDay = kykConsumedTotals({
+        kykMenus, compliance: kykCompliance, dateKey: k, plan, ctx: kykCtxFor(plan),
+      });
+      const marks = kykCompliance?.[k] || {};
       lines.push(`${k} (${d.toLocaleDateString("tr-TR", { weekday: "short" })}): ${
-        log ? `öğün ${log.checkedMeals?.length || 0}/4, ekstra ${(log.extraFoods || []).reduce((s, f) => s + (f.kcal || 0), 0)} kcal, su ${log.water || 0}ml, uyku ${log.sleepHours || "-"}sa, mod ${log.mood || "-"}/5, yürüyüş ${log.cardio ? "var" : "yok"}` : "kayıt yok"
+        log || kykDay.hasAny
+          ? `öğün ${log?.checkedMeals?.length || 0}/${plan.meals.length}, KYK kahvaltı ${marks.breakfast || "-"} / akşam ${marks.dinner || "-"} (+${kykDay.kcal} kcal, +${kykDay.protein}g P), ekstra ${(log?.extraFoods || []).reduce((s, f) => s + (f.kcal || 0), 0)} kcal, su ${log?.water || 0}ml, uyku ${log?.sleepHours || "-"}sa, mod ${log?.mood || "-"}/5, yürüyüş ${log?.cardio ? "var" : "yok"}`
+          : "kayıt yok"
       }${session.length ? ` | İDMAN: ${session.map((s) => `${s.title} ${s.tonnage}kg`).join(", ")}` : ""}`);
     }
     const trend = weightTrend(bodyweights, 21);

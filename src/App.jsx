@@ -13,12 +13,32 @@ import SettingsTab from "./components/SettingsTab";
 import MarketTab from "./components/MarketTab";
 import Logo from "./components/Logo";
 import { effectiveProgram, modeBanner, applyLifeModePatch, modeOf } from "./utils/modes";
+import { kykConsumedTotals } from "./utils/kyk";
+import { consumedTotals, calorieAdvice } from "./utils/machine";
 
-export const EMPTY_DAY = {
+const EMPTY_DAY = {
   water: 0, creatine: false, cardio: false, mood: 4, sleepHours: null,
   checkedMeals: [], extraFoods: [], prepDone: [], suppDone: [],
 };
-const normalizeDay = (log) => ({ ...EMPTY_DAY, ...(log || {}) });
+const normalizeDay = (log) => {
+  const d = { ...EMPTY_DAY, ...(log && typeof log === "object" ? log : {}) };
+  // Bozuk yedek/eski kayit sayaclari NaN yapmasin
+  d.water = Math.max(0, Number(d.water) || 0);
+  d.checkedMeals = Array.isArray(d.checkedMeals) ? d.checkedMeals.filter((i) => Number.isInteger(Number(i))) : [];
+  d.extraFoods = Array.isArray(d.extraFoods)
+    ? d.extraFoods.filter((f) => f && typeof f === "object").map((f) => ({
+      ...f, name: String(f.name || "Yemek"),
+      kcal: Math.max(0, Number(f.kcal) || 0), protein: Math.max(0, Number(f.protein) || 0),
+      carb: Math.max(0, Number(f.carb) || 0), fat: Math.max(0, Number(f.fat) || 0),
+      fiber: Math.max(0, Number(f.fiber) || 0),
+    }))
+    : [];
+  d.prepDone = Array.isArray(d.prepDone) ? d.prepDone : [];
+  d.suppDone = Array.isArray(d.suppDone) ? d.suppDone : [];
+  if (!Array.isArray(d.customMeals) || !d.customMeals.length) delete d.customMeals;
+  return d;
+};
+const isDateKey = (k) => /^\d{4}-\d{2}-\d{2}$/.test(k || "");
 const GREETING = { role: "ai", text: "Selam Efe. Ben PT AI — programın, makroların, KYK + BİM düzenin ve finaller bende. Ne yedin, ne içtin, bugün nasıl hissediyorsun? Yaz, ben işleyeyim." };
 
 export default function App() {
@@ -42,7 +62,18 @@ export default function App() {
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const undoTimer = useRef(null);
 
-  const activeDate = useMemo(() => new Date(Date.now() + dayOffset * 86400000), [dayOffset]);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 60000);
+    return () => clearInterval(t);
+  }, []);
+  // nowTick: uygulama acikken gece yarisi gecilirse gun kendiliginden ilerler
+  const todayStr = localDateKey(new Date(nowTick));
+  const activeDate = useMemo(() => {
+    const d = new Date(`${todayStr}T12:00:00`);
+    d.setDate(d.getDate() + dayOffset);
+    return d;
+  }, [dayOffset, todayStr]);
   const dateKey = localDateKey(activeDate);
   const todayPlan = MEAL_PLAN[activeDate.getDay()] || MEAL_PLAN[1];
 
@@ -61,19 +92,19 @@ export default function App() {
       if (receiptDone) {
         setMarket(savedMarket);
       } else {
-        setMarket(applyReceiptPrices20261227(savedMarket));
-        saveData("efe_market_receipt_20261227", true);
+        const mergedMarket = applyReceiptPrices20261227(savedMarket);
+        setMarket(mergedMarket);
+        await saveData("efe_market", mergedMarket);
+        await saveData("efe_market_receipt_20261227", true);
       }
       setKykMenus(await loadData("efe_kyk_menus", { days: {}, months: {} }));
       setKykCompliance(await loadData("efe_kyk_compliance", {}));
       const savedMsgs = await loadData("efe_pt_messages", null);
       if (Array.isArray(savedMsgs) && savedMsgs.length) setMessages(savedMsgs.slice(-40));
+      const logKeys = Array.from({ length: 21 }, (_, i) => localDateKey(new Date(Date.now() - i * 86400000)));
+      const logVals = await Promise.all(logKeys.map((k) => loadData("efe_daily_" + k, null)));
       const logs = {};
-      for (let i = 0; i < 21; i++) {
-        const k = localDateKey(new Date(Date.now() - i * 86400000));
-        const log = await loadData("efe_daily_" + k, null);
-        if (log) logs[k] = normalizeDay(log);
-      }
+      logKeys.forEach((k, i) => { if (logVals[i]) logs[k] = normalizeDay(logVals[i]); });
       setDailyLogs(logs);
       setLoaded(true);
     })();
@@ -96,10 +127,15 @@ export default function App() {
 
   useEffect(() => {
     if (!loaded) return;
+    let cancelled = false;
     (async () => {
-      setDailyLog(normalizeDay(await loadData("efe_daily_" + dateKey, EMPTY_DAY)));
+      const log = normalizeDay(await loadData("efe_daily_" + dateKey, EMPTY_DAY));
+      if (cancelled) return; // hizli tarih degisiminde eski gun yeniyi ezmesin
+      setDailyLog(log);
+      setDailyLogs((prev) => ({ ...prev, [dateKey]: log }));
       setDailyLoadedKey(dateKey);
     })();
+    return () => { cancelled = true; };
   }, [loaded, dateKey]);
 
   useEffect(() => {
@@ -115,16 +151,19 @@ export default function App() {
     saveData("efe_pt_messages", messages.slice(-40));
     if (dailyLoadedKey === dateKey) {
       saveData("efe_daily_" + dateKey, dailyLog);
-      setDailyLogs((prev) => (prev[dateKey] === dailyLog ? prev : { ...prev, [dateKey]: dailyLog }));
       loadData("efe_daily_index", []).then((idx) => {
         if (Array.isArray(idx) && !idx.includes(dateKey)) saveData("efe_daily_index", [...idx, dateKey].slice(-180));
       });
     }
   }, [loaded, profile, program, history, completedSessions, bodyweights, market, kykMenus, kykCompliance, messages, dailyLog, dateKey, dailyLoadedKey]);
 
+  const applyDailyLog = (log) => {
+    setDailyLog(log);
+    setDailyLogs((prev) => (prev[dateKey] === log ? prev : { ...prev, [dateKey]: log }));
+  };
   const updateDaily = (next) => {
-    setUndoState(dailyLog);
-    setDailyLog(normalizeDay(next));
+    setUndoState({ dateKey, log: dailyLog });
+    applyDailyLog(normalizeDay(next));
     clearTimeout(undoTimer.current);
     undoTimer.current = setTimeout(() => setUndoState(null), 6000);
   };
@@ -133,7 +172,13 @@ export default function App() {
     const y = localDateKey(new Date(Date.now() + (dayOffset - 1) * 86400000));
     const yl = dailyLogs[y] || (await loadData("efe_daily_" + y, null));
     if (!yl) return;
-    updateDaily({ ...dailyLog, extraFoods: [...(dailyLog.extraFoods || []), ...(yl.extraFoods || [])] });
+    const have = new Set((dailyLog.extraFoods || []).map((f) => `${f.name}|${f.kcal}|${f.protein}`));
+    const newExtras = (yl.extraFoods || []).filter((f) => !have.has(`${f.name}|${f.kcal}|${f.protein}`));
+    updateDaily({
+      ...dailyLog,
+      checkedMeals: [...new Set([...(dailyLog.checkedMeals || []), ...(yl.checkedMeals || [])])].sort((a, b) => a - b),
+      extraFoods: [...(dailyLog.extraFoods || []), ...newExtras],
+    });
   };
 
   const exportBackup = async () => {
@@ -151,23 +196,55 @@ export default function App() {
 
   const importBackup = async (d) => {
     if (!d || typeof d !== "object" || !String(d.version || "").startsWith("efe-")) throw new Error("Geçersiz yedek");
-    if (Array.isArray(d.program) && d.program.length) setProgram(d.program);
-    if (d.history && typeof d.history === "object") setHistory(d.history);
-    if (Array.isArray(d.completedSessions)) setCompletedSessions(d.completedSessions);
-    if (Array.isArray(d.bodyweights)) setBodyweights(d.bodyweights);
-    if (Array.isArray(d.market)) setMarket(d.market);
+    // Sekli bozuk bolumler uygulamayi cokertmesin: sadece gecerli kayitlar alinir
+    if (Array.isArray(d.program) && d.program.length) {
+      const prog = d.program.filter((day) => day && Array.isArray(day.exercises));
+      if (prog.length) setProgram(prog);
+    }
+    if (d.history && typeof d.history === "object" && !Array.isArray(d.history)) {
+      const hist = {};
+      Object.entries(d.history).forEach(([name, list]) => {
+        if (!Array.isArray(list)) return;
+        hist[name] = list.filter((h) => h && isDateKey(h.date) && Array.isArray(h.sets));
+      });
+      setHistory(hist);
+    }
+    if (Array.isArray(d.completedSessions)) {
+      setCompletedSessions(d.completedSessions.filter((s) => s && isDateKey(s.date)));
+    }
+    if (Array.isArray(d.bodyweights)) {
+      setBodyweights(d.bodyweights
+        .filter((b) => b && isDateKey(b.date) && Number(b.kg) > 0)
+        .map((b) => ({ date: b.date, kg: Number(b.kg), waist: Number(b.waist) || 0 }))
+        .sort((a, b) => a.date.localeCompare(b.date)));
+    }
+    if (Array.isArray(d.market)) {
+      setMarket(d.market.filter((m) => m && m.id && m.name).map((m) => ({
+        ...m, price: Math.max(0, Number(m.price) || 0),
+        weeklyQty: Math.max(0, Number(m.weeklyQty) || 0),
+        stock: Math.max(0, Number(m.stock) || 0),
+        proteinPerPack: Math.max(0, Number(m.proteinPerPack) || 0),
+      })));
+    }
     if (d.kykMenus && typeof d.kykMenus === "object") setKykMenus({ days: d.kykMenus.days || {}, months: d.kykMenus.months || {} });
     if (d.kykCompliance && typeof d.kykCompliance === "object") setKykCompliance(d.kykCompliance);
     if (d.profile && typeof d.profile === "object") {
       const { apiKey: _omit, ...rest } = d.profile;
-      setProfile((p) => ({ ...p, ...rest })); // mevcut anahtar korunur
+      setProfile((p) => {
+        const next = { ...p, ...rest }; // mevcut anahtar korunur
+        ["weight", "height", "age", "targetWeight", "waterGoalMl"].forEach((k) => {
+          if (!(Number(next[k]) > 0)) next[k] = p[k]; else next[k] = Number(next[k]);
+        });
+        if (!["cut", "bulk", "maintain"].includes(next.goal)) next.goal = p.goal;
+        return next;
+      });
     }
     if (d.dailyLogs && typeof d.dailyLogs === "object") {
-      const keys = Object.keys(d.dailyLogs).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k));
+      const keys = Object.keys(d.dailyLogs).filter(isDateKey).sort(); // en yeni 180 gun kalsin
       for (const k of keys) await saveData("efe_daily_" + k, normalizeDay(d.dailyLogs[k]));
       await saveData("efe_daily_index", keys.slice(-180));
       setDailyLogs((prev) => ({ ...prev, ...Object.fromEntries(keys.map((k) => [k, normalizeDay(d.dailyLogs[k])])) }));
-      if (d.dailyLogs[dateKey]) setDailyLog(normalizeDay(d.dailyLogs[dateKey]));
+      if (d.dailyLogs[dateKey]) applyDailyLog(normalizeDay(d.dailyLogs[dateKey]));
     }
   };
 
@@ -176,32 +253,41 @@ export default function App() {
     setProfile((prev) => applyLifeModePatch(prev, patch));
     setBannerDismissed(false);
   };
-  useEffect(() => {
-    if (!loaded) return;
+  // Suresi dolan yasam modu render sirasinda bir kez ilerletilir
+  // (ara/hasta -> donus, donus -> normal); gun degisince tekrar bakilir.
+  const expiryKey = `${profile.lifeMode}|${profile.lifeModeUntil}|${todayStr}`;
+  const [seenExpiryKey, setSeenExpiryKey] = useState(null);
+  if (loaded && expiryKey !== seenExpiryKey) {
+    setSeenExpiryKey(expiryKey);
     const m = modeOf(profile);
-    if ((m === "ara" || m === "hasta") && profile.lifeModeUntil && profile.lifeModeUntil < localDateKey()) {
-      applyLifeMode({ mode: "donus", note: "Ara bitti, kademeli dönüş" });
+    if (profile.lifeModeUntil && profile.lifeModeUntil < todayStr) {
+      if (m === "ara" || m === "hasta") applyLifeMode({ mode: "donus", note: "Ara bitti, kademeli dönüş" });
+      else if (m === "donus") applyLifeMode({ mode: "normal" });
     }
-    if (m === "donus" && profile.lifeModeUntil && profile.lifeModeUntil < localDateKey()) {
-      applyLifeMode({ mode: "normal" });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, profile.lifeMode, profile.lifeModeUntil]);
+  }
 
   const weekDelta = useMemo(() => {
     let delta = 0;
+    const trendStatus = calorieAdvice(profile, bodyweights).status;
     for (let i = 1; i <= 6; i++) {
-      const d = new Date(Date.now() - i * 86400000);
-      const log = dailyLogs[localDateKey(d)];
-      if (!log) continue;
+      const d = new Date(`${todayStr}T12:00:00`);
+      d.setDate(d.getDate() - i);
+      const k = localDateKey(d);
+      const log = dailyLogs[k];
       const plan = MEAL_PLAN[d.getDay()] || MEAL_PLAN[1];
-      const target = calcMacros(profile, plan.type === "Antrenman").kcal;
-      const used = (log.checkedMeals?.length || 0) * Math.round(plan.kcal / Math.max(1, plan.meals.length))
-        + (log.extraFoods || []).reduce((s, f) => s + (Number(f.kcal) || 0), 0);
-      if (used > 0) delta += used - target;
+      // Gecmis gunun KYK "uydum" toplami da havuza girer (compliance+menuden turetilir);
+      // gunluk log yoksa bile sadece KYK isareti varsa gun sayilir.
+      const kykTotals = kykConsumedTotals({
+        kykMenus, compliance: kykCompliance, dateKey: k, plan,
+        ctx: { isTraining: plan.type === "Antrenman", goal: profile.goal, trendStatus },
+      });
+      if (!log && !kykTotals.hasAny) continue;
+      const target = calcMacros(profile, plan.type === "Antrenman");
+      const used = consumedTotals(log || EMPTY_DAY, plan, target, kykTotals).kcal;
+      if (used > 0) delta += used - target.kcal;
     }
     return delta;
-  }, [dailyLogs, profile]);
+  }, [dailyLogs, profile, bodyweights, kykMenus, kykCompliance, todayStr]);
 
   const nav = [
     ["home", "Ana", Home], ["workout", "İdman", Dumbbell], ["ai", "PT AI", Sparkles],
@@ -296,8 +382,8 @@ export default function App() {
         )}
       </main>
 
-      {undoState && (
-        <button onClick={() => { setDailyLog(undoState); setUndoState(null); }}
+      {undoState && undoState.dateKey === dateKey && (
+        <button onClick={() => { applyDailyLog(undoState.log); setUndoState(null); }}
           className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 min-h-[48px] bg-card2 border border-lime/50 text-lime text-sm font-bold px-5 rounded-full flex items-center gap-2 shadow-card animate-pop press">
           <Undo2 size={16} /> Geri Al
         </button>

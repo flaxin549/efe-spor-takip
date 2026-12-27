@@ -6,7 +6,8 @@ import {
 import { RECIPES, RULES } from "../data/nutritionData";
 import { lookupBarcode } from "../utils/proHelpers";
 import { calcMacros, localDateKey } from "../utils/storage";
-import { consumedTotals } from "../utils/machine";
+import { consumedTotals, calorieAdvice } from "../utils/machine";
+import { kykConsumedTotals } from "../utils/kyk";
 import { Bar, SectionTitle, Stepper } from "./ui";
 import KykTab from "./KykTab";
 
@@ -56,7 +57,11 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
   const scanTimerRef = useRef(null);
 
   const target = calcMacros(profile, todayPlan.type === "Antrenman");
-  const consumed = consumedTotals(dailyLog, todayPlan, target);
+  const kykTotals = kykConsumedTotals({
+    kykMenus, compliance: kykCompliance, dateKey, plan: todayPlan,
+    ctx: { isTraining: todayPlan.type === "Antrenman", goal: profile.goal, trendStatus: calorieAdvice(profile, bodyweights).status },
+  });
+  const consumed = consumedTotals(dailyLog, todayPlan, target, kykTotals);
 
   // Sık yenenler: son 21 günün ekstralarından frekans
   const frequent = useMemo(() => {
@@ -140,9 +145,10 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
 
   const addManual = () => {
     if (!food.name.trim()) return;
+    const nn = (v) => Math.max(0, Number(v) || 0);
     addFood({
-      name: food.name.trim(), kcal: Number(food.kcal) || 0, protein: Number(food.protein) || 0,
-      carb: Number(food.carb) || 0, fat: Number(food.fat) || 0, fiber: Number(food.fiber) || 0,
+      name: food.name.trim(), kcal: nn(food.kcal), protein: nn(food.protein),
+      carb: nn(food.carb), fat: nn(food.fat), fiber: nn(food.fiber),
     });
     setFood({ name: "", kcal: "", protein: "", carb: "", fat: "", fiber: "" });
   };
@@ -152,13 +158,14 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
   const updatePrice = (id, val) => {
     const p = parseFloat(String(val).replace(",", "."));
     if (isNaN(p) || p <= 0) return;
+    if (p === market.find((m) => m.id === id)?.price) return; // degismediyse gecmis sisirme
     setMarket(market.map((m) => (m.id === id
       ? { ...m, prevPrice: m.price, price: p, history: [...(m.history || []), { date: localDateKey(), price: p }] }
       : m)));
   };
   const updateStock = (id, delta) => setMarket(market.map((m) => (m.id === id ? { ...m, stock: Math.max(0, (m.stock || 0) + delta) } : m)));
 
-  const weeklyTotal = market.reduce((s, m) => s + m.price * m.weeklyQty, 0);
+  const weeklyTotal = market.reduce((s, m) => s + (Number(m.price) || 0) * (Number(m.weeklyQty) || 0), 0);
   const cheapest = [...market].filter((m) => m.proteinPerPack > 0 && m.price > 0)
     .sort((a, b) => a.price / a.proteinPerPack - b.price / b.proteinPerPack)[0];
   const lowStock = market.filter((m) => (m.stock || 0) <= 0);
@@ -192,6 +199,11 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
             <Bar value={val} max={max} color={color} height={9} />
           </div>
         ))}
+        {kykTotals.hasAny && (
+          <p className="text-[11px] font-bold text-lime tabular-nums">
+            KYK "Uydum" sayaca işlendi: +{kykTotals.kcal} kcal • +{kykTotals.protein}g P (plan ekleri dahil, karb/yağ tahmini)
+          </p>
+        )}
         <button onClick={() => setShowAllMacros(!showAllMacros)} className="text-[11px] font-bold text-sky-300 press min-h-[32px]">
           {showAllMacros ? "Karb/yağ/lifi gizle" : "Karb / yağ / lif göster"}
         </button>
@@ -338,7 +350,7 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
 
             {(dailyLog.extraFoods || []).length > 0 && (
               <div className="space-y-1.5 pt-1">
-                <p className="label">Bugün eklenenler</p>
+                <p className="label">Eklenenler (seçili gün)</p>
                 {dailyLog.extraFoods.map((f, idx) => (
                   <div key={idx} className="flex items-center gap-2 bg-oled/60 border border-line rounded-2xl pl-3.5 pr-1.5 py-1.5">
                     <span className="flex-1 min-w-0">

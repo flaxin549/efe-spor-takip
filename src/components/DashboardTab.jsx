@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Flame, Droplets, CheckCircle2, Clock, Sparkles, Pill, Moon, Footprints,
   Dumbbell, TrendingDown, TrendingUp, Zap, ChevronRight,
@@ -8,11 +8,20 @@ import {
   readiness, consumedTotals, streakCalc, programDayForDate, nextWorkout,
   machineRecommendations, weightTrend, missedCompensation,
 } from "../utils/machine";
-import { Ring, Bar, SectionTitle, Sparkline, TONE } from "./ui";
+import { Ring, Bar, SectionTitle, Sparkline } from "./ui";
+
 import Logo from "./Logo";
-import { menuForDate, dayVerdicts, complianceStats } from "../utils/kyk";
+import { menuForDate, dayVerdicts, complianceStats, kykConsumedTotals } from "../utils/kyk";
 import { calorieAdvice } from "../utils/machine";
 import { ShieldAlert } from "lucide-react";
+
+const TONE = {
+  lime: "border-lime/30 bg-lime/[0.07] text-lime",
+  amber: "border-amber-400/30 bg-amber-400/[0.07] text-amber-300",
+  rose: "border-rose-400/30 bg-rose-400/[0.07] text-rose-300",
+  sky: "border-sky-400/30 bg-sky-400/[0.07] text-sky-300",
+  violet: "border-violet-400/30 bg-violet-400/[0.07] text-violet-300",
+};
 
 const MOODS = ["😖", "😕", "😐", "🙂", "🔥"];
 const SLEEPS = [5, 6, 6.5, 7, 7.5, 8, 9];
@@ -23,7 +32,10 @@ export default function DashboardTab({
 }) {
   const isTrainDay = todayPlan?.type === "Antrenman";
   const target = calcMacros(profile, isTrainDay);
-  const consumed = consumedTotals(dailyLog, todayPlan, target);
+  const kykCtx = { isTraining: isTrainDay, goal: profile.goal, trendStatus: calorieAdvice(profile, bodyweights).status };
+  // KYK "Uydum" toplamı türetilir; işaret kalkınca sayaç kendiliğinden düşer.
+  const kykTotals = kykConsumedTotals({ kykMenus, compliance: kykCompliance, dateKey, plan: todayPlan, ctx: kykCtx });
+  const consumed = consumedTotals(dailyLog, todayPlan, target, kykTotals);
   const ready = readiness({
     dailyLog, sessions: completedSessions,
     proteinPct: target.protein ? consumed.protein / target.protein : 0,
@@ -40,10 +52,7 @@ export default function DashboardTab({
     dailyLog, readinessScore: ready.score, target, consumed,
   });
   const kykDay = menuForDate(kykMenus, dateKey).day;
-  const kykVerdicts = dayVerdicts(kykDay, {
-    isTraining: isTrainDay, goal: profile.goal,
-    trendStatus: calorieAdvice(profile, bodyweights).status,
-  });
+  const kykVerdicts = dayVerdicts(kykDay, kykCtx);
   const kykStats = complianceStats(kykCompliance, dateKey);
   const remainingKcal = target.kcal + consumed.burned - consumed.kcal;
   const checked = dailyLog.checkedMeals || [];
@@ -55,9 +64,14 @@ export default function DashboardTab({
     suppDone: suppDone.includes(name) ? suppDone.filter((x) => x !== name) : [...suppDone, name],
     creatine: /kreatin/i.test(name) ? !suppDone.includes(name) : dailyLog.creatine,
   });
-  const hour = new Date().getHours();
+  const [hour] = useState(() => new Date().getHours());
   const greeting = hour < 6 ? "Gece vardiyası" : hour < 12 ? "Günaydın" : hour < 18 ? "İyi günler" : "İyi akşamlar";
   const toTarget = Math.max(0, (Number(profile.weight) || 0) - (Number(profile.targetWeight) || 0));
+  const barStartKg = Math.max(84, Number(profile.weight) || 0);
+  // KYK kapsanan ogunler tikli sayilir (sayac zaten KYK toplamindan geliyor)
+  const coveredSet = new Set(consumed.coveredMealIndices || []);
+  const doneMealCount = new Set([...checked, ...coveredSet].filter((i) => i >= 0 && i < consumed.mealsList.length)).size;
+  const kykMealForIndex = (i) => (dailyLog.customMeals?.length ? null : i === 0 ? kykTotals.meals.breakfast : coveredSet.has(i) ? kykTotals.meals.dinner : null);
 
   return (
     <div className="space-y-3.5 pb-32">
@@ -92,8 +106,8 @@ export default function DashboardTab({
           <span className="block font-extrabold text-[14px]">KYK Emirleri</span>
           <span className="block text-[12px] text-slate-300 leading-snug">
             {kykVerdicts.hasMenu
-              ? `Bugün emirlerle ~${kykVerdicts.plannedKcal} kcal / ~${kykVerdicts.plannedProtein}g protein. Tatlı yok, kızartma yok.`
-              : "Bugünün menüsü yok. Aylık tabloyu yükle, emirleri çıkarayım."}
+              ? `${isToday ? "Bugün" : "O gün"} emirlerle ~${kykVerdicts.plannedKcal} kcal / ~${kykVerdicts.plannedProtein}g protein.${kykTotals.hasAny ? ` "Uydum" sayaca işlendi: +${kykTotals.kcal} kcal / +${kykTotals.protein}g P (ekler dahil, tahmini).` : " Tatlı yok, kızartma yok."}`
+              : `${isToday ? "Bugünün" : "O günün"} menüsü yok. Aylık tabloyu yükle, emirleri çıkarayım.`}
           </span>
         </span>
         <span className="shrink-0 text-right">
@@ -194,7 +208,7 @@ export default function DashboardTab({
         <SectionTitle icon={Dumbbell} right={
           <span className="text-[11px] font-bold text-slate-400 tabular-nums">bu hafta {missed.doneThisWeek}/4</span>
         }>
-          {todayWorkout ? "Bugünün İdmanı" : "Bugün Off"}
+          {todayWorkout ? (isToday ? "Bugünün İdmanı" : "O Günün İdmanı") : (isToday ? "Bugün Off" : "O Gün Off")}
         </SectionTitle>
         {todayWorkout ? (
           <>
@@ -263,27 +277,33 @@ export default function DashboardTab({
             <span className="text-lime">{toTarget > 0 ? `${toTarget.toFixed(1)} kg kaldı` : "Hedefe ulaştın 🎯"}</span>
             <span>{profile.targetWeight} kg</span>
           </div>
-          <Bar value={Math.max(0, 84 - Number(profile.weight))} max={Math.max(1, 84 - Number(profile.targetWeight))} />
+          <Bar value={Math.max(0, barStartKg - Number(profile.weight))} max={Math.max(1, barStartKg - Number(profile.targetWeight))} />
         </div>
       </section>
 
       {/* Öğünler */}
       <section className="card p-4 space-y-2">
         <SectionTitle icon={CheckCircle2} right={
-          <span className="text-[11px] font-bold text-lime tabular-nums">{checked.length}/{consumed.mealsList.length}</span>
+          <span className="text-[11px] font-bold text-lime tabular-nums">{doneMealCount}/{consumed.mealsList.length}</span>
         }>
           Öğünler{dailyLog.customMeals?.length ? <span className="text-[10px] text-lime font-bold ml-1.5">PT AI planı</span> : null}
         </SectionTitle>
         {consumed.mealsList.map((m, i) => {
-          const done = checked.includes(i);
+          const kykMeal = kykMealForIndex(i);
+          const done = checked.includes(i) || !!kykMeal;
           return (
             <button key={i} onClick={() => toggleMeal(i)}
               className={`w-full min-h-[56px] text-left p-3 rounded-2xl text-[13px] flex items-start gap-2.5 border press ${done ? "bg-lime/10 border-lime/35 text-lime" : "bg-oled/60 border-line text-slate-200"}`}>
               <CheckCircle2 size={20} className={`shrink-0 mt-0.5 ${done ? "text-lime" : "text-slate-600"}`} />
               <span className="flex-1 leading-snug">
                 <b>{i + 1}. Öğün:</b> {m}
+                {kykMeal
+                  ? <span className="ml-1.5 text-[10px] font-extrabold bg-lime text-oled px-1.5 py-0.5 rounded-md align-middle">KYK UYDUM ✓</span>
+                  : null}
                 <span className="block text-[11px] text-slate-400 mt-1 tabular-nums">
-                  ~{consumed.perMeal.kcal} kcal • {consumed.perMeal.protein}g P • {consumed.perMeal.carb}g K • {consumed.perMeal.fat}g Y
+                  {kykMeal
+                    ? `KYK emirlerinden sayıldı: ~${kykMeal.kcal} kcal • ${kykMeal.protein}g P • ${kykMeal.carb}g K • ${kykMeal.fat}g Y (tahmini)`
+                    : `~${consumed.perMeal.kcal} kcal • ${consumed.perMeal.protein}g P • ${consumed.perMeal.carb}g K • ${consumed.perMeal.fat}g Y`}
                 </span>
               </span>
             </button>

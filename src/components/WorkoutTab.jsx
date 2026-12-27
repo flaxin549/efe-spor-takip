@@ -1,10 +1,10 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Timer, RefreshCw, Plus, Trash2, CheckCircle2, Trophy, BarChart3, Disc, Play, Pause,
   RotateCcw, Flame, TrendingUp, Target, Copy, X, AlertTriangle, History,
 } from "lucide-react";
 import { REST_SETTINGS } from "../data/programData";
-import { calc1RM, calcPlates, calcWeeklyMuscleSets } from "../utils/proHelpers";
+import { calcPlates, calcWeeklyMuscleSets } from "../utils/proHelpers";
 import { overloadSuggestion, exerciseBest, deloadCheck, prList, WEEKDAY_TO_DAYID } from "../utils/machine";
 import { localDateKey } from "../utils/storage";
 import { Bar, Stepper } from "./ui";
@@ -52,8 +52,9 @@ export default function WorkoutTab({ profile, program, setProgram, gymProgram, h
   const [swSeconds, setSwSeconds] = useState(0);
   const [swRunning, setSwRunning] = useState(false);
   const restRef = useRef(null);
-  const day = program[dayIdx] || program[0];
-  const todayDow = (new Date().getDay() + 6) % 7; // Pzt=0
+  const day = program[dayIdx] || program[0] || { id: 0, code: "-", title: "Program yok", subtitle: "", exercises: [] };
+  const [todayDow] = useState(() => (new Date().getDay() + 6) % 7); // Pzt=0
+  const [weekAgoKey] = useState(() => localDateKey(new Date(Date.now() - 6 * 86400000)));
 
   // Taslağı sakla: uygulama kapanırsa setler kaybolmaz
   useEffect(() => {
@@ -86,15 +87,16 @@ export default function WorkoutTab({ profile, program, setProgram, gymProgram, h
   };
   useEffect(() => () => clearInterval(restRef.current), []);
 
-  const telemetry = useMemo(() => {
+  const telemetry = (() => {
     let tonnage = 0, done = 0, total = 0;
-    Object.values(setsMap).forEach((arr) => arr.forEach((s) => {
+    // Taslak baska gunun setlerini de tutabilir; canli sayac secili gune ait
+    (day.exercises || []).map((ex) => setsMap[ex.name] || []).forEach((arr) => arr.forEach((s) => {
       if (s.warmup) return;
       total += 1;
       if (s.done) { done += 1; tonnage += (Number(s.kg) || 0) * (Number(s.r) || 0); }
     }));
     return { tonnage: Math.round(tonnage), done, total, pct: total ? Math.round((done / total) * 100) : 0 };
-  }, [setsMap]);
+  })();
 
   const ensureTimer = () => { if (!swRunning && swSeconds === 0) setSwRunning(true); };
 
@@ -128,16 +130,33 @@ export default function WorkoutTab({ profile, program, setProgram, gymProgram, h
   const swapAlt = (exIdx, newName) => {
     if (day.id > 4) { setMsg("Ev/hafif programda alternatif odak modundan seçilir."); setAltMenu(null); return; }
     const copy = JSON.parse(JSON.stringify(gymProgram || program));
-    const ex = copy.find((d) => d.id === day.id).exercises[exIdx];
+    const targetDay = copy.find((d) => d.id === day.id);
+    if (!targetDay?.exercises?.[exIdx]) { setAltMenu(null); return; }
+    const ex = targetDay.exercises[exIdx];
     const old = ex.name;
     ex.alts = (ex.alts || []).map((a) => (a === newName ? old : a));
     ex.name = newName;
     setProgram(copy);
+    // Girilmis setler eski isimde kalip kaybolmasin/yamuk kaydolmasin
+    if (setsMap[old]?.length) {
+      const map = { ...setsMap };
+      map[newName] = [...(map[newName] || []), ...map[old]];
+      delete map[old];
+      setSetsMap(map);
+    }
     setAltMenu(null);
   };
 
+  const daySetsMap = () => Object.fromEntries(
+    (day.exercises || []).filter((ex) => setsMap[ex.name]?.length).map((ex) => [ex.name, setsMap[ex.name]]),
+  );
+  const clearDayDraft = () => {
+    const names = new Set((day.exercises || []).map((ex) => ex.name));
+    setSetsMap(Object.fromEntries(Object.entries(setsMap).filter(([name]) => !names.has(name))));
+  };
+
   const finishWorkout = () => {
-    const entries = Object.values(setsMap).map((sets) => sets.filter((s) => !s.warmup)).filter((s) => s.length);
+    const entries = Object.values(daySetsMap()).map((sets) => sets.filter((s) => !s.warmup)).filter((s) => s.length);
     const doneCount = entries.reduce((n, sets) => n + sets.filter((s) => s.done).length, 0);
     const allCount = entries.reduce((n, sets) => n + sets.length, 0);
     if (!allCount) return setMsg("Önce en az 1 çalışma seti ekle.");
@@ -148,11 +167,11 @@ export default function WorkoutTab({ profile, program, setProgram, gymProgram, h
     } else if (doneCount < allCount) {
       if (!window.confirm(`${allCount - doneCount} set işaretlenmedi; sadece tamamlanan ${doneCount} set kaydedilecek. Onaylıyor musun?`)) return;
     }
-    const res = buildSessionSave({ setsMap, day, history, completedSessions, durationSec: swSeconds, useAll });
+    const res = buildSessionSave({ setsMap: daySetsMap(), day, history, completedSessions, durationSec: swSeconds, useAll });
     if (!res.ok) return setMsg(res.message);
     setHistory(res.history);
     setCompletedSessions(res.sessions);
-    setSetsMap({});
+    clearDayDraft();
     setSwRunning(false);
     setSwSeconds(0);
     setRest(null);
@@ -162,12 +181,14 @@ export default function WorkoutTab({ profile, program, setProgram, gymProgram, h
   };
 
   const finishFocus = (focusSets, durationSec) => {
-    const res = buildSessionSave({ setsMap: focusSets, day, history, completedSessions, durationSec, useAll: true });
     setFocusOpen(false);
+    if (!focusSets) return setMsg("Odak modu kaydedilmeden kapatıldı; tamamlanan set yoktu.");
+    // useAll yok: sadece "tamamlandi" isaretli setler kaydedilir
+    const res = buildSessionSave({ setsMap: focusSets, day, history, completedSessions, durationSec, useAll: false });
     if (!res.ok) return setMsg(res.message);
     setHistory(res.history);
     setCompletedSessions(res.sessions);
-    setSetsMap({});
+    clearDayDraft();
     navigator.vibrate?.([120, 80, 200]);
     setMsg(res.message);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -242,7 +263,7 @@ export default function WorkoutTab({ profile, program, setProgram, gymProgram, h
             <div className="card p-3.5 text-center">
               <p className="label">Bu Hafta</p>
               <p className="text-lg font-extrabold tabular-nums mt-1">
-                {completedSessions.filter((s) => s.date >= localDateKey(new Date(Date.now() - 6 * 86400000))).length}/4
+                {completedSessions.filter((s) => s.date >= weekAgoKey).length}/4
               </p>
             </div>
           </div>

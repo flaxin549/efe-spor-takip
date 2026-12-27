@@ -227,19 +227,36 @@ export function streakCalc(sessions, dailyLogs = {}, today = new Date()) {
   return streak;
 }
 
-/// Günlük tüketim toplamları (öğün işaretleri planı eşit böler + ekstralar)
-export function consumedTotals(dailyLog, plan, target) {
-  const mealsList = dailyLog?.customMeals?.length ? dailyLog.customMeals : plan?.meals || [];
+/// Günlük tüketim toplamları (öğün işaretleri planı eşit böler + ekstralar
+/// + opsiyonel türetilen ek toplam, örn. KYK "uydum" toplamı).
+/// extraTotals.coveredMealIndices: ek toplamın zaten kapsadığı plan öğünü
+/// indeksleri (kahvaltı 0, akşam/gece). Kullanıcı aynı öğünü hem plan
+/// listesinden tikleyip hem KYK'da "Uydum" derse plan payı ikinci kez
+/// sayılmaz; ara öğün tikleri aynen çalışır. customMeals (PT AI planı)
+/// varken indeksler plana karşılık gelmediği için düşme uygulanmaz.
+export function consumedTotals(dailyLog, plan, target, extraTotals = null) {
+  const hasCustom = !!dailyLog?.customMeals?.length;
+  const mealsList = hasCustom ? dailyLog.customMeals : plan?.meals || [];
   const n = Math.max(1, mealsList.length);
   const per = {
     kcal: Math.round((plan?.kcal || 0) / n), protein: Math.round((plan?.protein || 0) / n),
     carb: Math.round((target?.carb || 0) / n), fat: Math.round((target?.fat || 0) / n), fiber: Math.round((target?.fiber || 0) / n),
   };
-  const checked = dailyLog?.checkedMeals?.length || 0;
+  // Bozuk/eski kayıttaki tekrarlı veya aralık dışı indeksler sayacı şişirmesin
+  const rawChecked = [...new Set((dailyLog?.checkedMeals || [])
+    .map(Number)
+    .filter((i) => Number.isInteger(i) && i >= 0 && i < mealsList.length))];
+  const covered = !hasCustom && Array.isArray(extraTotals?.coveredMealIndices)
+    ? extraTotals.coveredMealIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < mealsList.length)
+    : [];
+  const checked = rawChecked.filter((i) => !covered.includes(i)).length;
   const extra = dailyLog?.extraFoods || [];
-  const sum = (k) => checked * per[k] + extra.reduce((s, f) => s + (Number(f[k]) || 0), 0);
+  const sum = (k) => checked * per[k]
+    + extra.reduce((s, f) => s + Math.max(0, Number(f[k]) || 0), 0)
+    + Math.max(0, Number(extraTotals?.[k]) || 0);
   return {
-    mealsList, perMeal: per, checkedCount: checked,
+    mealsList, perMeal: per, checkedCount: checked, rawCheckedCount: rawChecked.length,
+    coveredMealIndices: covered, kyk: extraTotals?.hasAny ? extraTotals : null,
     kcal: sum("kcal"), protein: sum("protein"), carb: sum("carb"), fat: sum("fat"), fiber: sum("fiber"),
     burned: dailyLog?.cardio ? 180 : 0,
   };

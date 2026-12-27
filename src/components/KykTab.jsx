@@ -89,6 +89,13 @@ function MealBlock({ title, verdicts, extras, mark, onMark, canMark, noMenuText 
           </button>
         </div>
       )}
+      {canMark && verdicts && (
+        <p className="px-3 pb-2.5 -mt-1 text-[11px] font-semibold text-slate-400 tabular-nums">
+          {mark === "uydum"
+            ? `✓ Sayaçta: +~${kcal} kcal / +~${protein}g P (ekler dahil, tahmini). İşareti kaldırırsan düşer.`
+            : `"Uydum" işaretlersen ~${kcal} kcal / ~${protein}g P ana ekran sayacına işlenir.`}
+        </p>
+      )}
     </div>
   );
 }
@@ -201,6 +208,7 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
   };
 
   const deleteUploadedMonth = (mk) => {
+    if (!window.confirm(`${mk} için yüklediğin kahvaltı+akşam tablosu silinsin mi? Gömülü menü varsa o geçerli olur.`)) return;
     const days = Object.fromEntries(
       Object.entries(kykMenus?.days || {}).filter(([d]) => !d.startsWith(mk)));
     const months = { ...(kykMenus?.months || {}) };
@@ -208,7 +216,17 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
     setKykMenus({ days, months });
   };
 
+  const validMonthYear = () => {
+    const m = Number(impMonth), y = Number(impYear);
+    return Number.isInteger(m) && m >= 1 && m <= 12 && Number.isInteger(y) && y >= 2020 && y <= 2100;
+  };
+
   const previewPaste = () => {
+    if (!validMonthYear()) {
+      setImpError("Tablo ayı 1-12, yılı geçerli bir yıl olmalı (örn. 12 / 2026).");
+      setPreview(null);
+      return;
+    }
     const parsed = parseMenuText(pasteText, { month: Number(impMonth), year: Number(impYear), onlyMeal: impTab });
     if (!parsed.count) {
       setImpError(`Metinden tarihli ${impTab === "breakfast" ? "kahvaltı" : "akşam"} menüsü çıkaramadım. Her satırda tarih olsun (örn. 21.12.2026 Omlet, Peynir).`);
@@ -223,6 +241,10 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    if (file.size > 12 * 1024 * 1024) {
+      setImpError("Fotoğraf çok büyük (12 MB üstü). Daha küçük/yakın bir çekim dene.");
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       setPhoto({
@@ -239,6 +261,10 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
     if (!photo) return;
     if (!profile.apiKey?.trim()) {
       setImpError("Fotoğraftan okuma PT AI (Gemini) kullanır; önce Ayarlar'dan API anahtarını gir. Metin yapıştırma anahtarsız çalışır.");
+      return;
+    }
+    if (!validMonthYear()) {
+      setImpError("Tablo ayı 1-12, yılı geçerli bir yıl olmalı (örn. 12 / 2026).");
       return;
     }
     const meal = impTab;
@@ -284,7 +310,7 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
             {stats.streak} gün streak • Uyum {stats.score7 === null ? "—" : `%${stats.score7}`}
           </span>
           <span className="tabular-nums text-slate-300">
-            Plan: <b className="text-lime">~{dayKcal} kcal • ~{dayProtein}g P</b>
+            KYK+ek: <b className="text-lime">~{dayKcal} kcal</b> • gün protein <b className="text-lime">~{dayProtein}g P</b>
             {gap > 0
               ? <span className="text-amber-300"> • {gap}g açık</span>
               : <span className="text-lime"> • protein tamam</span>}
@@ -305,7 +331,8 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
               <span className="text-[11px] font-bold text-slate-300 tabular-nums">~{araProtein}g P</span>
             </div>
             {split.ara.map(({ index, text }) => {
-              const done = checked.includes(index);
+              // dailyLog aktif gunun kaydi; baska gune bakarken tik durumu gosterme
+              const done = isActiveDay && checked.includes(index);
               return (
                 <button key={index} disabled={!isActiveDay} onClick={() => isActiveDay && toggleAra(index)}
                   className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-left border-b border-line/50 last:border-0 ${isActiveDay ? "press" : ""}`}>

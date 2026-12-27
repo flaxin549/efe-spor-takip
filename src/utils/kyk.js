@@ -607,18 +607,127 @@ export function splitPlanMeals(meals) {
   const dinnerIdx = list.findIndex((m) => normTr(m).includes("kyk aksam"));
   const breakfastExtras = list.length ? parsePlanExtras(list[0]) : [];
   const dinnerExtras = [];
+  const dinnerIndices = [];
   const ara = [];
   list.forEach((meal, i) => {
     if (i === 0) return;
     const n = normTr(meal);
-    if (i === dinnerIdx || n.includes("yatmadan")) dinnerExtras.push(...parsePlanExtras(meal));
-    else ara.push({ index: i, text: meal });
+    if (i === dinnerIdx || n.includes("yatmadan")) {
+      dinnerExtras.push(...parsePlanExtras(meal));
+      dinnerIndices.push(i);
+    } else ara.push({ index: i, text: meal });
   });
   const sum = (arr, k) => Math.round(arr.reduce((s, x) => s + x[k], 0) * 10) / 10;
   return {
     breakfastExtras, dinnerExtras, ara,
+    // Plan listesindeki karşılıklar: kahvaltı her zaman 0. indeks;
+    // akşam + gece (yatmadan) öğünleri dinnerIndices içinde.
+    // KYK "uydum" toplamı bu indeksleri kapsar (çifte sayım engeli).
+    breakfastIndex: list.length ? 0 : null,
+    dinnerIndices,
     extrasKcal: Math.round(sum(breakfastExtras, "kcal") + sum(dinnerExtras, "kcal")),
     extrasProtein: sum([...breakfastExtras, ...dinnerExtras], "protein"),
+  };
+}
+
+// ---------- "Uydum" işaretinden türetilen tüketim toplamı ----------
+//
+// Kök neden (v4.5 öncesi bug): KykTab.setMark sadece compliance'a yazıyordu,
+// ana ekran sayacı (machine.consumedTotals) ise sadece checkedMeals +
+// extraFoods sayıyordu; "Uydum" işaretlemek kalori/protein sayacını
+// değiştirmiyordu. Çözüm türetilen toplamdır: ayrıca bir sayaç saklanmaz,
+// toplam her render'da compliance + menü + plandan hesaplanır. İşaret
+// kaldırılınca / "uymadim" olunca toplam kendiliğinden düşer.
+//
+// Karb/yağ/lif KYK kalemlerinde bilinmez; protein kalorisi (protein×4)
+// düşüldükten sonra kalan kalori, kalem kategorisine göre karb/yağ arasında
+// bölüştürülür. Bu bir TAHMİNDİR (estimated: true) — kcal/protein de
+// standart porsiyon tahminidir, karb/yağ bir kademe daha yaklaşıktır.
+
+/// Kalan kalorinin (protein dışı) karb payı, kategori bazlı tahmin.
+const CARB_SHARE = {
+  dessert: 0.8, fried: 0.45, pastry: 0.65, processed: 0.1, egg: 0.05,
+  soup: 0.65, soup_cream: 0.6, protein_main: 0.1, legume: 0.65,
+  cheese: 0.1, cheese_cream: 0.15, dairy: 0.5, salad: 0.7, olive: 0,
+  fruit: 0.95, spread: 0.6, rice: 0.85, pasta: 0.85, bulgur: 0.85,
+  bulgur_dish: 0.7, potato: 0.8, veg_dish: 0.6, bread: 0.8, unknown: 0.55,
+};
+
+function estimateCarbFatFiber(kcal, protein, carbShare) {
+  const rest = Math.max(0, (Number(kcal) || 0) - (Number(protein) || 0) * 4);
+  const carb = (rest * carbShare) / 4;
+  return { carb, fat: (rest * (1 - carbShare)) / 9, fiber: carb * 0.07 };
+}
+
+/// Plan ekleri (yulaf/lor/whey…) için isimden karb payı tahmini.
+function extraCarbShare(name) {
+  const n = normTr(name);
+  if (has(n, "fistik")) return 0.15;
+  if (has(n, "yulaf", "lavas", "patlagi", "ekmek", "uzum")) return 0.82;
+  if (has(n, "nohut")) return 0.68;
+  if (has(n, "lor", "whey", "fume", "ton")) return 0.1;
+  return 0.55;
+}
+
+const EMPTY_KYK_TOTALS = {
+  kcal: 0, protein: 0, carb: 0, fat: 0, fiber: 0,
+  estimated: true, hasAny: false,
+  meals: { breakfast: null, dinner: null },
+  coveredMealIndices: [],
+};
+
+/// compliance'da "uydum" işaretli öğünlerin tüketim toplamı:
+/// o öğünün YE/YARIM kalemleri (plannedKcal/plannedProtein) + öğünün plan
+/// ekleri (kahvaltı ekleri / akşam+gece ekleri).
+/// coveredMealIndices: bu toplamın kapsadığı plan öğünü indeksleri —
+/// consumedTotals, aynı öğün checkedMeals ile de işaretliyse plan payını
+/// bir kez daha saymasın diye bu indeksleri düşer (çifte sayım engeli).
+/// Menü yoksa / işaret yoksa / "uymadim" ise o öğün 0'dır.
+export function kykConsumedTotals({ kykMenus, compliance, dateKey, plan, ctx } = {}) {
+  const marks = (dateKey && compliance?.[dateKey]) || {};
+  if (!dateKey || !plan?.meals?.length) return { ...EMPTY_KYK_TOTALS };
+  if (marks.breakfast !== "uydum" && marks.dinner !== "uydum") return { ...EMPTY_KYK_TOTALS };
+  const { day } = menuForDate(kykMenus, dateKey);
+  if (!day) return { ...EMPTY_KYK_TOTALS };
+  const verdicts = dayVerdicts(day, ctx || {});
+  const split = splitPlanMeals(plan.meals);
+
+  const mealTotal = (list, extras) => {
+    const t = { kcal: 0, protein: 0, carb: 0, fat: 0, fiber: 0 };
+    const add = (kcal, protein, share) => {
+      t.kcal += kcal; t.protein += protein;
+      const est = estimateCarbFatFiber(kcal, protein, share);
+      t.carb += est.carb; t.fat += est.fat; t.fiber += est.fiber;
+    };
+    (list || []).forEach((v) => add(v.plannedKcal, v.plannedProtein, CARB_SHARE[v.cat] ?? 0.55));
+    (extras || []).forEach((x) => add(x.kcal, x.protein, extraCarbShare(x.name)));
+    return {
+      kcal: Math.round(t.kcal),
+      protein: Math.round(t.protein * 10) / 10,
+      carb: Math.round(t.carb), fat: Math.round(t.fat), fiber: Math.round(t.fiber),
+    };
+  };
+
+  const meals = { breakfast: null, dinner: null };
+  const coveredMealIndices = [];
+  if (marks.breakfast === "uydum" && verdicts.breakfast) {
+    meals.breakfast = mealTotal(verdicts.breakfast, split.breakfastExtras);
+    if (split.breakfastIndex !== null) coveredMealIndices.push(split.breakfastIndex);
+  }
+  if (marks.dinner === "uydum" && verdicts.dinner) {
+    meals.dinner = mealTotal(verdicts.dinner, split.dinnerExtras);
+    coveredMealIndices.push(...split.dinnerIndices);
+  }
+  const parts = [meals.breakfast, meals.dinner].filter(Boolean);
+  if (!parts.length) return { ...EMPTY_KYK_TOTALS };
+  const sumK = (k) => parts.reduce((s, p) => s + p[k], 0);
+  return {
+    kcal: Math.round(sumK("kcal")),
+    protein: Math.round(sumK("protein")),
+    carb: Math.round(sumK("carb")),
+    fat: Math.round(sumK("fat")),
+    fiber: Math.round(sumK("fiber")),
+    estimated: true, hasAny: true, meals, coveredMealIndices,
   };
 }
 

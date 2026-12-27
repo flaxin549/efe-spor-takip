@@ -11,6 +11,25 @@ import { calorieAdvice } from "../utils/machine";
 import { SectionTitle, Sparkline } from "./ui";
 import { LIFE_MODES, modeOf } from "../utils/modes";
 
+/// Sayi alani: yazarken bos birakilabilir, odak gidince gecerli deger islenir.
+function NumField({ label, value, onCommit, step }) {
+  const [draft, setDraft] = useState(null);
+  return (
+    <label className="space-y-1.5">
+      <span className="label">{label}</span>
+      <input type="number" inputMode="decimal" step={step}
+        value={draft ?? value}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          const v = Number(String(draft ?? "").replace(",", "."));
+          if (draft !== null && draft !== "" && v > 0) onCommit(v);
+          setDraft(null);
+        }}
+        className="field text-center" />
+    </label>
+  );
+}
+
 export default function SettingsTab({ profile, setProfile, applyLifeMode, bodyweights, setBodyweights, exportBackup, importBackup }) {
   const [status, setStatus] = useState(null); // {ok, text}
   const [newKg, setNewKg] = useState(profile.weight);
@@ -24,6 +43,16 @@ export default function SettingsTab({ profile, setProfile, applyLifeMode, bodywe
   const macrosOff = calcMacros(profile, false);
 
   const say = (text, ok = true) => setStatus({ text, ok });
+  const addSupp = () => {
+    const name = suppInput.trim();
+    if (!name) return;
+    if (supps.some((s) => s.toLocaleLowerCase("tr-TR") === name.toLocaleLowerCase("tr-TR"))) {
+      say(`"${name}" zaten listede.`, false);
+      return;
+    }
+    set({ supplements: [...supps, name] });
+    setSuppInput("");
+  };
   const set = (patch) => setProfile({ ...profile, ...patch });
 
   const addWeight = () => {
@@ -88,6 +117,7 @@ export default function SettingsTab({ profile, setProfile, applyLifeMode, bodywe
         say("Geçersiz yedek dosyası. efe-spor-yedek JSON'u seçtiğinden emin ol.", false);
       }
     };
+    reader.onerror = () => say("Dosya okunamadı, tekrar dene.", false);
     reader.readAsText(f);
     e.target.value = "";
   };
@@ -132,26 +162,10 @@ export default function SettingsTab({ profile, setProfile, applyLifeMode, bodywe
             <span className="label">İsim</span>
             <input value={profile.name} onChange={(e) => set({ name: e.target.value })} className="field" />
           </label>
-          <label className="space-y-1.5">
-            <span className="label">Yaş</span>
-            <input type="number" inputMode="numeric" value={profile.age}
-              onChange={(e) => set({ age: Number(e.target.value) || profile.age })} className="field text-center" />
-          </label>
-          <label className="space-y-1.5">
-            <span className="label">Boy (cm)</span>
-            <input type="number" inputMode="numeric" value={profile.height}
-              onChange={(e) => set({ height: Number(e.target.value) || profile.height })} className="field text-center" />
-          </label>
-          <label className="space-y-1.5">
-            <span className="label">Hedef Kilo (kg)</span>
-            <input type="number" inputMode="decimal" step="0.5" value={profile.targetWeight}
-              onChange={(e) => set({ targetWeight: Number(e.target.value) || profile.targetWeight })} className="field text-center" />
-          </label>
-          <label className="space-y-1.5">
-            <span className="label">Su Hedefi (ml)</span>
-            <input type="number" inputMode="numeric" step="250" value={profile.waterGoalMl}
-              onChange={(e) => set({ waterGoalMl: Number(e.target.value) || 3250 })} className="field text-center" />
-          </label>
+          <NumField label="Yaş" value={profile.age} onCommit={(v) => set({ age: Math.round(v) })} />
+          <NumField label="Boy (cm)" value={profile.height} onCommit={(v) => set({ height: Math.round(v) })} />
+          <NumField label="Hedef Kilo (kg)" value={profile.targetWeight} step="0.5" onCommit={(v) => set({ targetWeight: v })} />
+          <NumField label="Su Hedefi (ml)" value={profile.waterGoalMl} step="250" onCommit={(v) => set({ waterGoalMl: Math.round(v) })} />
           <label className="space-y-1.5">
             <span className="label">İdman Saati</span>
             <input type="time" value={profile.gymTime} onChange={(e) => set({ gymTime: e.target.value })} className="field text-center" />
@@ -236,10 +250,10 @@ export default function SettingsTab({ profile, setProfile, applyLifeMode, bodywe
         <SectionTitle icon={Pill}>Takviyelerim</SectionTitle>
         <div className="flex gap-2">
           <input value={suppInput} onChange={(e) => setSuppInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && suppInput.trim()) { set({ supplements: [...supps, suppInput.trim()] }); setSuppInput(""); } }}
+            onKeyDown={(e) => { if (e.key === "Enter") addSupp(); }}
             placeholder="Örn: D3+K2, Magnezyum, Omega-3" className="field flex-1" />
           <button aria-label="Takviye ekle"
-            onClick={() => { if (suppInput.trim()) { set({ supplements: [...supps, suppInput.trim()] }); setSuppInput(""); } }}
+            onClick={addSupp}
             className="min-w-[52px] min-h-[52px] rounded-2xl bg-lime text-oled flex items-center justify-center press">
             <Plus size={20} />
           </button>
@@ -333,7 +347,7 @@ export default function SettingsTab({ profile, setProfile, applyLifeMode, bodywe
       <section className="card p-4 space-y-3">
         <SectionTitle icon={Download}>Yedek</SectionTitle>
         <div className="grid grid-cols-2 gap-2">
-          <button onClick={exportBackup} className="btn-ghost">
+          <button onClick={() => Promise.resolve(exportBackup()).catch((e) => say(`Yedek alınamadı: ${e.message || e}`, false))} className="btn-ghost">
             <Download size={17} className="text-lime" /> JSON Yedek Al
           </button>
           <label className="btn-ghost cursor-pointer">
@@ -342,12 +356,12 @@ export default function SettingsTab({ profile, setProfile, applyLifeMode, bodywe
           </label>
         </div>
         <p className="text-[11px] text-slate-500 leading-relaxed">
-          Yedek: profil (API anahtarı hariç), program, idman geçmişi, kilolar, BİM listesi ve günlük kayıtlar.
+          Yedek: profil (API anahtarı hariç), program, idman geçmişi, kilolar, BİM listesi, günlük kayıtlar ve KYK menü/uyum.
           Telefon değişiminde veya uygulama silinmeden önce yedek al.
         </p>
       </section>
 
-      <p className="text-center text-[11px] text-slate-600">Efe Spor Takip v2 • Makina Modu • {profile.gymName} {profile.gymOpen}-{profile.gymClose} • Pazar kapalı</p>
+      <p className="text-center text-[11px] text-slate-600">Efe Spor Takip v4.5 • Makina Modu • {profile.gymName} {profile.gymOpen}-{profile.gymClose} • Pazar kapalı</p>
     </div>
   );
 }
