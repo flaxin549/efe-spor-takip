@@ -436,6 +436,7 @@ export default function MarketTab({ market = [], setMarket, profile }) {
             </button>
             <p className="text-[11px] text-slate-400 -mt-1">
               Haftada {fmtNum(item.weeklyQty)} {item.unit || "paket"}
+              {item.priceNote && <>{" • "}{item.priceNote}</>}
               {tlPerGram !== null && (
                 <>
                   {" • "}
@@ -780,7 +781,7 @@ export default function MarketTab({ market = [], setMarket, profile }) {
                     {item.name}
                   </span>
                   <span className="block text-[11px] text-slate-400 tabular-nums mt-0.5">
-                    {fmtTL(item.price)} • paket başına {fmtNum(item.proteinPerPack)} g protein
+                    {fmtTL(item.price)} • paket başına {fmtNum(item.proteinPerPack)} g protein{item.priceNote ? ` • ${item.priceNote}` : ""}
                   </span>
                 </span>
                 <span className="text-right shrink-0">

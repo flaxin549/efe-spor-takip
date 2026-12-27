@@ -1,8 +1,11 @@
+// Fiyatlar 27.12.2026 fişlerinden güncellendi (A101/BİM/ŞOK). priceNote: market + tarih.
 export const INITIAL_MARKET = [
-  { id: "lor", name: "Aknaz Lor Peyniri (500g)", price: 54.5, prevPrice: 54.5, weeklyQty: 4, proteinPerPack: 65, stock: 1, unit: "paket", section: "Süt Dolabı", history: [{ date: "2026-12-18", price: 54.5 }] },
-  { id: "fume", name: "Emin/Banvit Piliç Füme (150g)", price: 52.5, prevPrice: 52.5, weeklyQty: 2, proteinPerPack: 30, stock: 0, unit: "paket", section: "Şarküteri", history: [{ date: "2026-12-18", price: 52.5 }] },
-  { id: "ton", name: "Derya Light Ton (2×160g)", price: 115, prevPrice: 115, weeklyQty: 1, proteinPerPack: 56, stock: 2, unit: "2'li", section: "Konserve", history: [{ date: "2026-12-18", price: 115 }] },
-  { id: "nohut", name: "Yurdum Haşlanmış Nohut (400g)", price: 24.5, prevPrice: 24.5, weeklyQty: 2, proteinPerPack: 22, stock: 2, unit: "kutu", section: "Konserve", history: [{ date: "2026-12-18", price: 24.5 }] },
+  { id: "lor", name: "Mis Lor Peyniri (500g)", price: 77.5, prevPrice: 54.5, weeklyQty: 4, proteinPerPack: 65, stock: 1, unit: "paket", section: "Süt Dolabı", priceNote: "ŞOK • 27.12.2026 fişi", history: [{ date: "2026-12-18", price: 54.5 }, { date: "2026-12-27", price: 77.5, store: "ŞOK" }] },
+  { id: "fume", name: "Piliç Füme (60g)", price: 37.5, prevPrice: 52.5, weeklyQty: 4, proteinPerPack: 12, stock: 2, unit: "paket", section: "Şarküteri", priceNote: "A101 • 27.12.2026 fişi", history: [{ date: "2026-12-18", price: 52.5 }, { date: "2026-12-27", price: 37.5, store: "A101" }] },
+  { id: "ton", name: "Ton Balığı (3×80g)", price: 132.5, prevPrice: 115, weeklyQty: 1, proteinPerPack: 42, stock: 1, unit: "3'lü paket", section: "Konserve", priceNote: "A101 • 27.12.2026 fişi", history: [{ date: "2026-12-18", price: 115 }, { date: "2026-12-27", price: 132.5, store: "A101" }] },
+  { id: "nohut", name: "Haşlanmış Nohut (800g)", price: 41.5, prevPrice: 24.5, weeklyQty: 1, proteinPerPack: 44, stock: 1, unit: "kutu", section: "Konserve", priceNote: "ŞOK • 27.12.2026 fişi", history: [{ date: "2026-12-18", price: 24.5 }, { date: "2026-12-27", price: 41.5, store: "ŞOK" }] },
+  { id: "ekmek", name: "Tam Buğday Ekmek (350g)", price: 45, prevPrice: 45, weeklyQty: 1, proteinPerPack: 31, stock: 1, unit: "paket", section: "Ekmek", priceNote: "BİM • 27.12.2026 fişi", history: [{ date: "2026-12-27", price: 45, store: "BİM" }] },
+  { id: "burch", name: "Burch (96g)", price: 29.5, prevPrice: 29.5, weeklyQty: 0, proteinPerPack: 0, stock: 1, unit: "adet", section: "Diğer", priceNote: "A101 • 27.12.2026 fişi (ürün belirsiz)", history: [{ date: "2026-12-27", price: 29.5, store: "A101" }] },
   { id: "lavas", name: "Unlux Tam Buğday Lavaş (8'li)", price: 29.5, prevPrice: 29.5, weeklyQty: 1, proteinPerPack: 32, stock: 1, unit: "paket", section: "Ekmek", history: [{ date: "2026-12-18", price: 29.5 }] },
   { id: "yulaf", name: "Kelly's Yulaf Ezmesi (500g)", price: 36.5, prevPrice: 36.5, weeklyQty: 1, proteinPerPack: 65, stock: 1, unit: "paket", section: "Kahvaltılık", history: [{ date: "2026-12-18", price: 36.5 }] },
   { id: "patlak", name: "Kelly's Pirinç Patlağı (100g)", price: 24.5, prevPrice: 24.5, weeklyQty: 2, proteinPerPack: 8, stock: 2, unit: "paket", section: "Atıştırmalık", history: [{ date: "2026-12-18", price: 24.5 }] },
@@ -11,6 +14,33 @@ export const INITIAL_MARKET = [
   { id: "whey", name: "Whey Protein Tozu (1kg)", price: 950, prevPrice: 950, weeklyQty: 0.25, proteinPerPack: 750, stock: 1, unit: "paket", section: "İnternet", history: [{ date: "2026-12-18", price: 950 }] },
   { id: "baharat", name: "Destan Tuz & Tarçın", price: 25, prevPrice: 25, weeklyQty: 0.25, proteinPerPack: 0, stock: 1, unit: "set", section: "Baharat", history: [{ date: "2026-12-18", price: 25 }] },
 ];
+
+// 27.12.2026 fiş fiyatlarını kayıtlı market listesine bir kez işler.
+// Stok / have / buyQty ve kullanıcının kendi ürünleri korunur; sadece
+// fiyat, ürün adı/gramaj, protein ve fiyat geçmişi güncellenir.
+const RECEIPT_IDS = ["lor", "fume", "ton", "nohut", "ekmek", "burch"];
+export function applyReceiptPrices20261227(market) {
+  const list = Array.isArray(market) ? market : [];
+  const byId = new Map(list.map((m) => [m.id, m]));
+  const merged = list.map((m) => {
+    if (!RECEIPT_IDS.includes(m.id)) return m;
+    const fresh = INITIAL_MARKET.find((x) => x.id === m.id);
+    const history = Array.isArray(m.history) ? [...m.history] : [];
+    if (!history.some((h) => h.date === "2026-12-27" && h.price === fresh.price)) {
+      history.push({ date: "2026-12-27", price: fresh.price, store: fresh.priceNote.split(" •")[0] });
+    }
+    return {
+      ...m,
+      name: fresh.name, price: fresh.price, prevPrice: m.price ?? fresh.prevPrice,
+      proteinPerPack: fresh.proteinPerPack, unit: fresh.unit, section: fresh.section,
+      priceNote: fresh.priceNote, history,
+    };
+  });
+  for (const id of RECEIPT_IDS) {
+    if (!byId.has(id)) merged.push({ ...INITIAL_MARKET.find((x) => x.id === id), have: true, buyQty: 0 });
+  }
+  return merged;
+}
 
 export const MEAL_PLAN = {
   1: { name: "Pazartesi", type: "Antrenman", kcal: 2260, protein: 182, meals: ["KYK kahvaltı + 80g ıslatılmış yulaf + tarçın + 1 tk fıstık ezmesi", "150g Aknaz lor + 15g kuru üzüm + 4 pirinç patlağı + tuzlu su", "1,5 ölçek whey + 150g piliç füme + 2 tam buğday lavaş", "KYK akşam yemeği (et/baklagil+yoğurt) + yatmadan 150g lor"], nightPrep: ["Kaseye 80g yulaf + tarçın + su koy", "Shaker'a 1,5 ölçek whey hazırla", "Salon çıkışı BİM'den 1 paket piliç füme al"] },

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Home, Dumbbell, Sparkles, Utensils, Settings, ChevronLeft, ChevronRight, Undo2, ShoppingCart, X } from "lucide-react";
 import { DEFAULT_PROFILE, INITIAL_PROGRAM, INITIAL_BODYWEIGHTS } from "./data/programData";
-import { INITIAL_MARKET, MEAL_PLAN } from "./data/nutritionData";
+import { INITIAL_MARKET, MEAL_PLAN, applyReceiptPrices20261227 } from "./data/nutritionData";
 import { INITIAL_HISTORY, INITIAL_SESSIONS } from "./data/historySeed";
 import { loadData, saveData, calcMacros, localDateKey } from "./utils/storage";
 import { exportBackupFile } from "./utils/backup";
@@ -56,7 +56,14 @@ export default function App() {
       const savedSess = await loadData("efe_sessions", []);
       setCompletedSessions(savedSess?.length ? savedSess : INITIAL_SESSIONS);
       setBodyweights(await loadData("efe_bw", INITIAL_BODYWEIGHTS));
-      setMarket(await loadData("efe_market", INITIAL_MARKET));
+      const savedMarket = await loadData("efe_market", INITIAL_MARKET);
+      const receiptDone = await loadData("efe_market_receipt_20261227", false);
+      if (receiptDone) {
+        setMarket(savedMarket);
+      } else {
+        setMarket(applyReceiptPrices20261227(savedMarket));
+        saveData("efe_market_receipt_20261227", true);
+      }
       setKykMenus(await loadData("efe_kyk_menus", { days: {}, months: {} }));
       setKykCompliance(await loadData("efe_kyk_compliance", {}));
       const savedMsgs = await loadData("efe_pt_messages", null);
