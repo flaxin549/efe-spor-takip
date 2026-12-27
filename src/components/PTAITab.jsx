@@ -118,11 +118,14 @@ export default function PTAITab({
     });
     Object.assign(next, foodResult.dailyLog);
     if (foodResult.dailyChanged) dailyChanged = true;
+    // Compliance değişimi günlük kayıtla tek çağrıda uygulanır ki
+    // Geri Al, Uydum işaretlerini de geri getirsin.
+    let nextComplianceAll = null;
     if (foodResult.complianceChanged && setKykCompliance) {
       const all = { ...(kykCompliance || {}) };
       if (Object.keys(foodResult.complianceDay).length) all[dateKey] = foodResult.complianceDay;
       else delete all[dateKey];
-      setKykCompliance(all);
+      nextComplianceAll = all;
     }
     logs.push(...foodResult.logs);
     if (Number(act.addWaterMl) !== 0 && !isNaN(Number(act.addWaterMl))) {
@@ -184,7 +187,9 @@ export default function PTAITab({
       setHistory(nextHist);
     }
 
-    if (dailyChanged) setDailyLog(next);
+    if (dailyChanged || nextComplianceAll) {
+      setDailyLog(next, nextComplianceAll ?? undefined);
+    }
     return logs;
   };
 

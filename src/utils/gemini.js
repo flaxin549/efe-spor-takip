@@ -154,7 +154,7 @@ export function buildLiveContext({ profile, todayPlan, dailyLog, consumed, targe
   const mealsList = dailyLog?.customMeals?.length ? dailyLog.customMeals : todayPlan?.meals || [];
   const checked = dailyLog?.checkedMeals || [];
   const mealLines = mealsList.map((m, i) => `${checked.includes(i) ? "✓" : "○"} ${i + 1}. ${m}`).join("\n");
-  const extras = (dailyLog?.extraFoods || []).map((f) => `${f.name}${f.slot ? ` [${SLOT_TR[f.slot] || f.slot}]` : ""} (${f.kcal} kcal, ${f.protein}g P)`).join(", ") || "yok";
+  const extras = (dailyLog?.extraFoods || []).map((f) => `${f.name}${f.slot ? ` [${SLOT_TR[f.slot] || f.slot}]` : ""} (${Math.round(f.kcal)} kcal, ${Math.round(f.protein)}g P)`).join(", ") || "yok";
   const recordLines = breakdown?.entries?.length
     ? breakdown.entries.map((e) => `  • [${e.slot ? SLOT_TR[e.slot] : "Öğünsüz"}] ${e.label} — ${e.kcal} kcal, ${e.protein}g P (${e.note})`).join("\n")
     : "  • kayıt yok";
@@ -255,7 +255,8 @@ KAYIT KURALLARI:
 - KYK öğününü emirlere uyarak yediyse yemekleri tek tek addFoods ile yazma; setKykMark ile işaretle ({"breakfast":"uydum"} veya {"dinner":"uydum"}) — sayaç KYK toplamını kendisi ekler. Yemekler menüden/emirlerden farklıysa (örn. tatlı da yediyse) o zaman addFoods ile gerçekte yediklerini yaz ve o öğün için Uydum işaretleme; işaretliyse setKykMark ile null yapıp kaldır.
 - Plan öğününü aynen yediyse markMeal (slot adıyla). Aynı öğün için hem markMeal hem addFoods gönderme.
 - Silmek isterse removeFoodNames; sadece ekstraları silerse clearExtraFoods (bu tikleri ve Uydum'u SİLMEZ, kullanıcıya öyle söyle); tik kaldırmak için unmarkMeal/clearCheckedMeals; Uydum kaldırmak için setKykMark null veya clearKykMarks.
-- DÜZELTME ("düzelt", "sıfırla", "yanlış olmuş", "sadece şunları yedim", "toplam X olmalı"): clearExtraFoods YETMEZ. replaceDayFoods kullan: günün tikleri+Uydum+ekstraları sıfırlanır, sadece listedeki yemekler yazılır. Kullanıcı sadece sıfırlamak istiyorsa resetDay:true gönder. Düzeltme sonrası cevabında yeni toplamı söyle (listedeki yemeklerin toplamı) ve dökümle uyumlu ol.
+- DÜZELTME ("düzelt", "sıfırla", "yanlış olmuş", "sadece şunları yedim", "toplam X olmalı"): clearExtraFoods YETMEZ. replaceDayFoods kullan: günün tikleri+Uydum+ekstraları sıfırlanır, sadece listedeki yemekler yazılır. replaceDayFoods/resetDay ile aynı JSON'da markMeal/setKykMark GÖNDERME; listedeki yemekler toplamın kendisidir, tik/Uydum eklersen çifte sayılır (uygulama yok sayar). Kullanıcı sadece sıfırlamak istiyorsa resetDay:true gönder, yanına tik/Uydum ekleme. Düzeltme sonrası cevabında yeni toplamı söyle (listedeki yemeklerin toplamı) ve dökümle uyumlu ol.
+- Kullanıcı tek öğün söylediyse ("akşam planını yedim") markMeal:"all" gönderme; sadece o öğünün slotunu gönder. "Kahvaltı yapmadım, akşam yedim"de öğün akşamdır; yapmadığı öğüne kayıt yazma.
 - Su içtiyse addWaterMl (ml cinsinden; "1 bardak" ≈ 250, "1 şişe" ≈ 500 varsay ve belirt).
 - Kilosunu söylerse setWeight; hedef değişirse setTargetWeight; mod değişirse setGoal ("cut"/"bulk"/"maintain").
 - İdmanda set yaptığını söylerse addSet/addSets: exercise adı programdaki tam adla birebir aynı olsun.

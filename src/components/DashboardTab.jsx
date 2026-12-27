@@ -12,7 +12,7 @@ import { Ring, Bar, SectionTitle, Sparkline } from "./ui";
 
 import Logo from "./Logo";
 import { menuForDate, dayVerdicts, complianceStats, kykConsumedTotals } from "../utils/kyk";
-import { dayEntries } from "../utils/dayLog";
+import { dayEntries, slotForPlanMeal } from "../utils/dayLog";
 import { calorieAdvice } from "../utils/machine";
 import { ShieldAlert } from "lucide-react";
 
@@ -72,7 +72,13 @@ export default function DashboardTab({
   // KYK kapsanan ogunler tikli sayilir (sayac zaten KYK toplamindan geliyor)
   const coveredSet = new Set(consumed.coveredMealIndices || []);
   const doneMealCount = new Set([...checked, ...coveredSet].filter((i) => i >= 0 && i < consumed.mealsList.length)).size;
-  const kykMealForIndex = (i) => (dailyLog.customMeals?.length ? null : i === 0 ? kykTotals.meals.breakfast : coveredSet.has(i) ? kykTotals.meals.dinner : null);
+  // Custom planda da slot eşlemesiyle: "Akşam: …" satırı Uydum'u gösterir
+  const kykMealForIndex = (i) => {
+    const slot = slotForPlanMeal(consumed.mealsList, i);
+    if (slot === "kahvalti") return kykTotals.meals.breakfast;
+    if ((slot === "aksam" || slot === "gece") && coveredSet.has(i)) return kykTotals.meals.dinner;
+    return null;
+  };
 
   return (
     <div className="space-y-3.5 pb-32">

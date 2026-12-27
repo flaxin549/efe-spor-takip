@@ -134,7 +134,13 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
 
   const addFood = (item) => setDailyLog({
     ...dailyLog,
-    extraFoods: [...(dailyLog.extraFoods || []), { slot: addSlot, ...item }],
+    extraFoods: [...(dailyLog.extraFoods || []), {
+      slot: addSlot, ...item,
+      // Tam sayı sakla: satır/toplam yuvarlaması tutarlı kalsın
+      kcal: Math.round(Number(item.kcal) || 0), protein: Math.round(Number(item.protein) || 0),
+      carb: Math.round(Number(item.carb) || 0), fat: Math.round(Number(item.fat) || 0),
+      fiber: Math.round(Number(item.fiber) || 0),
+    }],
   });
 
   // Günün kayıt dökümü (tikler + Uydum + ekstralar) — ana ekran ve PT ile aynı toplam
@@ -149,17 +155,18 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
       const day = { ...(all[dateKey] || {}) };
       delete day[entry.index];
       if (Object.keys(day).length) all[dateKey] = day; else delete all[dateKey];
-      setKykCompliance(all);
+      // setDailyLog ikinci parametreyle: Geri Al Uydum işaretini de getirir
+      setDailyLog(dailyLog, all);
     } else {
       delExtra(entry.index);
     }
   };
   const resetDay = () => {
     const r = resetDayFoodState(dailyLog, kykCompliance?.[dateKey] || {});
-    setDailyLog(r.dailyLog);
     const all = { ...(kykCompliance || {}) };
     delete all[dateKey];
-    setKykCompliance(all);
+    // Tek çağrı: Geri Al tikleri + ekstraları + Uydum işaretlerini geri getirir
+    setDailyLog(r.dailyLog, all);
     setConfirmReset(false);
   };
 
@@ -453,7 +460,7 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
                       <span className="block text-[13px] font-semibold truncate">
                         {f.slot ? <span className="text-lime font-extrabold">{SLOT_LABEL[f.slot]} • </span> : null}{f.name}
                       </span>
-                      <span className="block text-[11px] text-sky-300 tabular-nums">{f.kcal} kcal • {f.protein}g P{f.carb ? ` • ${f.carb}g K` : ""}{f.fat ? ` • ${f.fat}g Y` : ""}{f.source === "pt" ? " • PT AI ekledi" : ""}</span>
+                      <span className="block text-[11px] text-sky-300 tabular-nums">{Math.round(f.kcal)} kcal • {Math.round(f.protein)}g P{f.carb ? ` • ${Math.round(f.carb)}g K` : ""}{f.fat ? ` • ${Math.round(f.fat)}g Y` : ""}{f.source === "pt" ? " • PT AI ekledi" : ""}</span>
                     </span>
                     <button aria-label="Sil" onClick={() => delExtra(idx)}
                       className="min-w-[48px] min-h-[48px] rounded-xl text-rose-400 flex items-center justify-center press"><Trash2 size={17} /></button>

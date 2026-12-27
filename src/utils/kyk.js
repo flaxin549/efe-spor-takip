@@ -673,15 +673,17 @@ const EMPTY_KYK_TOTALS = {
   kcal: 0, protein: 0, carb: 0, fat: 0, fiber: 0,
   estimated: true, hasAny: false,
   meals: { breakfast: null, dinner: null },
-  coveredMealIndices: [],
+  coveredMealIndices: [], coveredSlots: [],
 };
 
 /// compliance'da "uydum" işaretli öğünlerin tüketim toplamı:
 /// o öğünün YE/YARIM kalemleri (plannedKcal/plannedProtein) + öğünün plan
 /// ekleri (kahvaltı ekleri / akşam+gece ekleri).
-/// coveredMealIndices: bu toplamın kapsadığı plan öğünü indeksleri —
-/// consumedTotals, aynı öğün checkedMeals ile de işaretliyse plan payını
-/// bir kez daha saymasın diye bu indeksleri düşer (çifte sayım engeli).
+/// coveredMealIndices + coveredSlots: bu toplamın kapsadığı plan
+/// öğünleri — consumedTotals, aynı öğün checkedMeals ile de işaretliyse
+/// plan payını bir kez daha saymasın diye bu öğünleri düşer (çifte sayım
+/// engeli). Slotlar customMeals (PT AI planı) varken de eşleşir; akşam
+/// Uydum'u yatmadan eklerini de içerdiği için gece slotunu da kapsar.
 /// Menü yoksa / işaret yoksa / "uymadim" ise o öğün 0'dır.
 export function kykConsumedTotals({ kykMenus, compliance, dateKey, plan, ctx } = {}) {
   const marks = (dateKey && compliance?.[dateKey]) || {};
@@ -710,13 +712,16 @@ export function kykConsumedTotals({ kykMenus, compliance, dateKey, plan, ctx } =
 
   const meals = { breakfast: null, dinner: null };
   const coveredMealIndices = [];
+  const coveredSlots = [];
   if (marks.breakfast === "uydum" && verdicts.breakfast) {
     meals.breakfast = mealTotal(verdicts.breakfast, split.breakfastExtras);
     if (split.breakfastIndex !== null) coveredMealIndices.push(split.breakfastIndex);
+    coveredSlots.push("kahvalti");
   }
   if (marks.dinner === "uydum" && verdicts.dinner) {
     meals.dinner = mealTotal(verdicts.dinner, split.dinnerExtras);
     coveredMealIndices.push(...split.dinnerIndices);
+    coveredSlots.push("aksam", "gece");
   }
   const parts = [meals.breakfast, meals.dinner].filter(Boolean);
   if (!parts.length) return { ...EMPTY_KYK_TOTALS };
@@ -727,7 +732,7 @@ export function kykConsumedTotals({ kykMenus, compliance, dateKey, plan, ctx } =
     carb: Math.round(sumK("carb")),
     fat: Math.round(sumK("fat")),
     fiber: Math.round(sumK("fiber")),
-    estimated: true, hasAny: true, meals, coveredMealIndices,
+    estimated: true, hasAny: true, meals, coveredMealIndices, coveredSlots,
   };
 }
 

@@ -36,24 +36,25 @@ export function normalizeSlot(v) {
   if (!v) return null;
   const n = normName(v);
   if (MEAL_SLOTS.includes(n)) return n;
-  if (/kahvalt|sabah/.test(n)) return "kahvalti";
-  if (/aksam/.test(n)) return "aksam";
-  if (/gece|yatmadan/.test(n)) return "gece";
-  if (/ara|ogle|ikindi|antrenman sonrasi/.test(n)) return "ara";
+  if (/kahvalt|sabah|breakfast/.test(n)) return "kahvalti";
+  if (/aksam|dinner|supper/.test(n)) return "aksam";
+  if (/gece|yatmadan|night/.test(n)) return "gece";
+  if (/ara|ogle|ikindi|antrenman sonrasi|lunch|snack/.test(n)) return "ara";
   return null;
 }
 
-/// Plan öğününün slotu: 0 = kahvaltı; "KYK akşam" içeren = akşam
-/// (antrenman gününde akşam+gece tek öğün satırındadır, slot akşamdır);
-/// sadece "yatmadan" içeren = gece; gerisi ara öğün.
+/// Plan öğününün slotu: metindeki öğün adı kazanır ("Kahvaltı: …",
+/// "Akşam: …", "Gece: …" gibi PT AI customMeals satırları dahil).
+/// Antrenman gününde akşam+gece tek satırdadır ("KYK akşam … + yatmadan
+/// lor"), slot akşamdır. Öğün adı yoksa 0 = kahvaltı, gerisi ara öğün.
 export function slotForPlanMeal(mealsList, index) {
   const list = mealsList || [];
-  if (index === 0 && list.length) return "kahvalti";
   const n = normName(list[index]);
-  if (/kyk aksam|aksam yemegi/.test(n)) return "aksam";
+  if (/kahvalt|sabah/.test(n)) return "kahvalti";
+  if (/aksam/.test(n)) return "aksam";
   if (/yatmadan|gece/.test(n)) return "gece";
-  if (/kahvalt/.test(n)) return "kahvalti";
-  return "ara";
+  if (/ara ogun|ogle|ikindi/.test(n)) return "ara";
+  return index === 0 && list.length ? "kahvalti" : "ara";
 }
 
 /// Slotun plan listesindeki karşılığı (markMeal "aksam" gibi geldiğinde).
@@ -68,26 +69,68 @@ export function planIndexForSlot(mealsList, slot) {
   return -1;
 }
 
-const SLOT_KEYWORDS = [
-  ["kahvalti", /kahvalt|sabah/],
-  ["ara", /ara ogun|ogle|ikindi/],
-  ["aksam", /aksam/],
-  ["gece", /gece|yatmadan/],
-];
+const NEGATION_WORDS = new Set([
+  "yapmadim", "yemedim", "icmedim", "atladim", "kacirdim",
+  "yemiyorum", "yapmiyorum", "icmiyorum", "yok", "yoktu", "degil",
+]);
+
+/// Kullanıcı mesajında OLUMLU geçen öğün slotları (sırayla, tekil).
+/// Olumsuz öğün sayılmaz: "akşam yedim kahvaltı yapmadım" -> ["aksam"],
+/// "kahvaltı yapmadım" -> []. Olumsuzluk, slot kelimesinden sonraki
+/// birkaç kelime içinde (başka bir slot başlamadan) aranır.
+export function explicitSlotsFromText(text) {
+  const words = normName(text).split(" ").filter(Boolean);
+  const occurrences = [];
+  words.forEach((w, i) => {
+    let slot = null;
+    if (/^(kahvalti|sabah)/.test(w)) slot = "kahvalti";
+    else if (/^aksam/.test(w)) slot = "aksam";
+    else if (/^(gece|yatmadan)/.test(w)) slot = "gece";
+    else if (/^(ogle|ikindi)/.test(w)) slot = "ara";
+    else if (w === "ara" && /^ogun/.test(words[i + 1] || "")) slot = "ara";
+    if (slot) occurrences.push({ slot, i });
+  });
+  const positive = [];
+  occurrences.forEach(({ slot, i }) => {
+    // Olumsuzluk sadece slottan sonra aranır: "kahvaltı yapmadım akşam
+    // yedim"de yapmadım kahvaltınındır, akşamı olumsuz yapmaz.
+    let negated = false;
+    for (let j = i + 1; !negated && j < Math.min(words.length, i + 6); j += 1) {
+      const next = occurrences.find((o) => o.i === j);
+      if (next && next.slot !== slot) break;
+      if (NEGATION_WORDS.has(words[j])) negated = true;
+    }
+    if (!negated && !positive.includes(slot)) positive.push(slot);
+  });
+  return positive;
+}
 
 /// Kullanıcı mesajında AÇIKÇA tek bir öğün slotu geçiyorsa onu döndürür.
-/// "akşam yediğimi yaz" -> "aksam". İki slot geçiyorsa ("akşam X, gece Y")
-/// null döner: o zaman her yemeğin slotunu model ayrı ayrı vermelidir.
-/// Amaç: model slotu yanlış tahmin etse bile kullanıcının sözü kazanır.
+/// "akşam yediğimi yaz" -> "aksam". İki olumlu slot geçiyorsa
+/// ("akşam X, gece Y") null döner: o zaman her yemeğin slotunu model
+/// ayrı ayrı vermelidir. Amaç: model slotu yanlış tahmin etse bile
+/// kullanıcının sözü kazanır (yemekte de tikte de Uydum'da da).
 export function explicitSlotFromText(text) {
-  const n = normName(text);
-  const found = SLOT_KEYWORDS.filter(([, re]) => re.test(n)).map(([slot]) => slot);
+  const found = explicitSlotsFromText(text);
   return found.length === 1 ? found[0] : null;
 }
 
-/// Kullanıcı düzeltme/sıfırlama mı istiyor? ("düzelt", "sıfırla", "yanlış olmuş"…)
+/// Kullanıcı düzeltme/sıfırlama mı istiyor? ("düzelt", "sıfırla",
+/// "yanlış olmuş", "toplam 1070 olmalı", "çifte saymış"…)
 export function isCorrectionIntent(text) {
-  return /duzelt|sifirla|temizle|hepsini sil|yanlis|fazla say|sisik|toplam.*olmali/.test(normName(text));
+  return /duzelt|sifirla|temizle|hepsini sil|yanlis|hatali|fazla (say|yaz|isle)|sisik|toplam.*olmal|cifte say|iki (kere|kez) say/.test(normName(text));
+}
+
+/// Kullanıcı AÇIKÇA sadece ekstraların temizlenmesini mi istiyor?
+/// Cümlede "ekstra" geçmesi yetmez: "düzelt, ekstra kayıtlar şişirmiş,
+/// toplam 1070 olmalı" tam düzeltmedir. Sadece "sadece ekstraları
+/// temizle" kalıbı ya da düzeltme işareti olmadan "ekstraları temizle"
+/// denirse ekstralarla sınırlıdır (tikler + Uydum durur).
+export function isExtrasOnlyIntent(text) {
+  const n = normName(text);
+  if (/\b(sadece|yalnizca)\s+(ekstra|eklenen)/.test(n)) return true;
+  const strong = /duzelt|yanlis|hatali|sifirla|sisik|fazla (say|yaz)|toplam.*olmal|hepsini sil|cifte/.test(n);
+  return !strong && /\b(ekstra|eklenen)\w*\s+(\w+\s+){0,2}(temizle|sil|kaldir)/.test(n);
 }
 
 /// İki yemek aynı kayıt mı? Aynı gün içinde: slotlar uyumlu (ikisi de
@@ -169,14 +212,19 @@ export function dayEntries({ dailyLog, consumed, kykTotals, complianceDay } = {}
 
   const slotOrder = (e) => (e.slot ? MEAL_SLOTS.indexOf(e.slot) : MEAL_SLOTS.length);
   entries.sort((a, b) => slotOrder(a) - slotOrder(b));
-  // Proteinler tam sayıya yuvarlanır; yuvarlama farkı en büyük kayda
-  // işlenir ki satır toplamı sayaç toplamıyla birebir aynı olsun.
+  // Satırlar tam sayıya yuvarlanır (ondalıklı kcal/protein kayıtları
+  // dahil); yuvarlama farkı en büyük kayda işlenir ki satır toplamı
+  // sayaç toplamıyla birebir aynı olsun — kcal'da da protein'de de.
   entries.forEach((e) => { e.protein = Math.round(e.protein); e.kcal = Math.round(e.kcal); });
-  const proteinDiff = (consumed?.protein || 0) - entries.reduce((s, e) => s + e.protein, 0);
-  if (proteinDiff !== 0 && entries.length) {
-    const biggest = [...entries].sort((a, b) => b.protein - a.protein)[0];
-    biggest.protein += proteinDiff;
-  }
+  const totalKcal = Math.round(consumed?.kcal || 0);
+  const totalProtein = Math.round(consumed?.protein || 0);
+  [["kcal", totalKcal], ["protein", totalProtein]].forEach(([key, total]) => {
+    const diff = total - entries.reduce((s, e) => s + e[key], 0);
+    if (diff !== 0 && entries.length) {
+      const biggest = [...entries].sort((a, b) => b[key] - a[key])[0];
+      biggest[key] += diff;
+    }
+  });
   const sumKind = (kind, k) => entries.filter((e) => e.kind === kind).reduce((s, e) => s + e[k], 0);
   return {
     entries,
@@ -185,13 +233,14 @@ export function dayEntries({ dailyLog, consumed, kykTotals, complianceDay } = {}
       uydumKcal: sumKind("uydum", "kcal"), uydumProtein: sumKind("uydum", "protein"),
       extraKcal: sumKind("extra", "kcal"), extraProtein: sumKind("extra", "protein"),
     },
-    totalKcal: consumed?.kcal || 0,
-    totalProtein: consumed?.protein || 0,
+    totalKcal,
+    totalProtein,
   };
 }
 
 /// Günün yemek kayıtlarını sıfırlar: tikler + ekstralar + Uydum işaretleri.
 /// Su/uyku/mod/kreatin ve öğün planı (customMeals) korunur.
+/// previous: Geri Al için sıfırlama öncesi durum (Uydum işaretleri dahil).
 export function resetDayFoodState(dailyLog, complianceDay) {
   return {
     dailyLog: { ...(dailyLog || {}), checkedMeals: [], extraFoods: [] },
@@ -199,6 +248,7 @@ export function resetDayFoodState(dailyLog, complianceDay) {
     hadAny: !!((dailyLog?.checkedMeals || []).length
       || (dailyLog?.extraFoods || []).length
       || complianceDay?.breakfast || complianceDay?.dinner),
+    previous: { dailyLog: dailyLog || {}, complianceDay: complianceDay || {} },
   };
 }
 
@@ -214,13 +264,22 @@ function cleanFood(f, slotOverride) {
   };
 }
 
+/// Yemek adı ana öğünün kendisini mi anlatıyor? ("KYK akşam yemeği",
+/// "Akşam yemeği", "Kahvaltı tabağı") Tatlı/ekstra değildir; aynı öğün
+/// Uydum ile de sayılıyorsa ikisi birden yazılamaz.
+function isMainMealFood(raw, slot) {
+  const name = normName(raw?.name);
+  return /\bkyk\b/.test(name)
+    || (slot === "aksam" && /aksam yemegi|dinner/.test(name))
+    || (slot === "kahvalti" && /kahvalti|breakfast/.test(name));
+}
+
 /// PT AI yemek aksiyonlarını uygular. Saf: yeni dailyLog + günün compliance
 /// işaretlerini ve kullanıcıya gösterilecek log satırlarını döndürür.
 ///
 /// Desteklenen alanlar:
-/// - resetDay: true -> tik+Uydum+ekstra sıfırla (sonra aynı aksiyondaki
-///   addFoods/setKykMark/markMeal uygulanır)
-/// - replaceDayFoods: [yemek...] -> sıfırla + sadece bunlar
+/// - resetDay: true -> tik+Uydum+ekstra sıfırla
+/// - replaceDayFoods: [yemek...] -> sıfırla + sadece bunlar (toplam budur)
 /// - addFoods: [{name,kcal,protein,carb,fat,fiber,slot}] (dedupe'li)
 /// - removeFoodNames / clearExtraFoods / replaceExtraFoods (sadece ekstralar)
 /// - markMeal / markMeals: öğün no (1..n), "all" veya slot ("aksam")
@@ -228,15 +287,26 @@ function cleanFood(f, slotOverride) {
 /// - setKykMark: {breakfast:"uydum"|"uymadim"|null, dinner:...}
 /// - clearKykMarks: true
 ///
-/// Korumalar:
-/// - Kullanıcı mesajında tek slot açıkça geçiyorsa addFoods slotu odur
-///   (model kahvaltı dese bile "akşam yedim" akşama yazılır).
-/// - Kullanıcı düzeltme istiyorsa ve model sadece ekstraları temizliyorsa
-///   (eski bug) işlem tam sıfırlamaya yükseltilir.
-/// - Aynı aksiyonda aynı slot için hem yemek ekleme hem plan tiki varsa
-///   tik atlanır (çifte sayım); yemek kaydı kazanır, logda söylenir.
-/// - "KYK akşam" adlı yemek + dinner Uydum aynı aksiyondaysa yemek atlanır
-///   (Uydum zaten sayıyor).
+/// Korumalar (model saparsa şişme geri gelmesin diye):
+/// - Slot zorunludur: slotu çözülemeyen yemek eklenmez, öğün sorulur;
+///   liste (replace*) içinde slotsuz varsa liste tümden uygulanmaz ve
+///   mevcut kayıtlar korunur. Slot önceliği: addFoods'ta kullanıcının
+///   açık öğünü, liste değişimlerinde her yemeğin kendi slotu
+///   (çok slotlu liste tek slota zorlanmaz).
+/// - Kullanıcının açık öğünü tik/Uydum aksiyonunu da ezer: "akşam planı
+///   yedim" + markMeal:1 kahvaltıya değil akşama işlenir, markMeal:"all"
+///   tek öğüne iner. Olumsuz öğün ("kahvaltı yapmadım") sayılmaz.
+/// - Düzeltme niyeti (düzelt/yanlış/toplam X olmalı…) + yemek/tik/Uydum
+///   aksiyonu = tam sıfırlama + sadece söylenenler. Model sadece
+///   addFoods gönderip clear'ı unutsa bile şişik kayıtlar temizlenir.
+///   "Ekstra" kelimesi bunu engellemez; sadece açıkça "sadece
+///   ekstraları temizle" denirse işlem ekstralarla sınırlı kalır.
+/// - Düzeltmede listedeki yemekler toplamın kendisidir: aynı aksiyonda
+///   gelen plan tiki / Uydum yok sayılır (çifte sayım). Yemeksiz
+///   düzeltmede tik/Uydum yeniden yazımın kendisidir ama saf
+///   sıfırlamada ("bugünü sıfırla" + markMeal:"all") o da yok sayılır.
+/// - Aynı öğün yemek + tik/Uydum ile iki kez sayılmaz; KYK ana öğünü
+///   hem yemek hem Uydum olarak geldiyse biri kazanır.
 export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, userText } = {}) {
   const logs = [];
   if (!act || typeof act !== "object") {
@@ -247,9 +317,132 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
   let dailyChanged = false;
   let complianceChanged = false;
   const list = mealsList || [];
-  const explicitSlot = explicitSlotFromText(userText);
+  const n = normName(userText);
+  const explicitSlots = explicitSlotsFromText(userText);
+  const explicitSlot = explicitSlots.length === 1 ? explicitSlots[0] : null;
   const correction = isCorrectionIntent(userText);
-  const onlySaid = /\bsadece\b|\byalnizca\b/.test(normName(userText));
+  const extrasOnly = isExtrasOnlyIntent(userText);
+  // "düzeltme yapayım, bir de whey içtim ekle": ekleme niyeti, gün silinmez
+  const additiveOnly = /(bir de|ayrica|ek olarak|ustune)/.test(n)
+    && !/toplam.*olmal|sadece|yalnizca|yanlis|sifirla/.test(n);
+  const allText = /hepsi|hepsini|tumu|tum ogun|butun ogun|tamamini|tamamen|iki ogun|her iki|ikisinde/.test(n);
+  // Saf sıfırlama: yemek/öğün söylenmeden sadece silme isteği
+  const pureResetText = /(sifirla|hepsini sil|gunu temizle|bugunu temizle)/.test(n)
+    && !/yedim|uydum|plan/.test(n) && explicitSlots.length === 0;
+
+  // --- Yemek listelerini slotlarıyla hazırla (slot zorunlu) ---
+  const slotFromName = (name) => {
+    const s = explicitSlotsFromText(name);
+    return s.length === 1 ? s[0] : null;
+  };
+  const prepFoods = (foods, mode) => {
+    const items = (foods || []).map((raw) => ({
+      raw, own: normalizeSlot(raw?.slot) || slotFromName(raw?.name),
+    }));
+    const distinct = [...new Set(items.map((x) => x.own).filter(Boolean))];
+    return items.map(({ raw, own }) => ({
+      raw,
+      // addFoods: kullanıcının tek açık öğünü hepsini ezer.
+      // Liste değişimi: çok slotlu listede her yemek kendi slotunda
+      // kalır (gece lor akşama zorlanmaz); tek slotlu listede açık öğün ezer.
+      slot: mode === "add" || distinct.length < 2 ? explicitSlot || own : own || explicitSlot,
+    }));
+  };
+  const validateFoods = (prepped, wholeList) => {
+    const invalid = prepped.filter((x) => !x.slot);
+    invalid.forEach((x) => logs.push(
+      `Öğün belirtilmediği için eklenmedi: ${x.raw?.name || "Yemek"} — hangi öğün olduğunu söyle (kahvaltı/ara/akşam/gece), öyle ekleyeyim.`));
+    if (wholeList && invalid.length) return null;
+    return prepped.filter((x) => x.slot);
+  };
+  const replaceDayPrepped = Array.isArray(act.replaceDayFoods)
+    ? validateFoods(prepFoods(act.replaceDayFoods, "list"), true) : null;
+  const replaceExtraPrepped = Array.isArray(act.replaceExtraFoods)
+    ? validateFoods(prepFoods(act.replaceExtraFoods, "list"), true) : null;
+  const addPrepped = Array.isArray(act.addFoods)
+    ? validateFoods(prepFoods(act.addFoods, "add"), false) : [];
+  const listRejected = (Array.isArray(act.replaceDayFoods) && !replaceDayPrepped)
+    || (Array.isArray(act.replaceExtraFoods) && !replaceExtraPrepped);
+  const allAddRejected = Array.isArray(act.addFoods) && act.addFoods.length > 0 && addPrepped.length === 0;
+  if (listRejected || allAddRejected) {
+    // Sor akışı: öğün netleşene kadar hiçbir kayıt değişmez (veri korunur)
+    logs.push("Mevcut kayıtlar korundu; öğünü söyleyince ekleyeyim.");
+    return { dailyLog: next, complianceDay: marks, logs, dailyChanged: false, complianceChanged: false };
+  }
+
+  // "Sadece ekstraları temizle" dendiyse model replaceDayFoods/resetDay
+  // gönderse bile işlem ekstralarla sınırlıdır; tikler + Uydum durur.
+  const effectiveReplaceDay = extrasOnly ? null : replaceDayPrepped;
+  const effectiveReplaceExtra = replaceExtraPrepped ?? (extrasOnly ? replaceDayPrepped : null);
+  const appliedFoods = effectiveReplaceDay ?? effectiveReplaceExtra ?? addPrepped;
+  const hasFoods = appliedFoods.length > 0;
+  const hasFoodAction = act.clearExtraFoods === true
+    || effectiveReplaceDay !== null || effectiveReplaceExtra !== null || addPrepped.length > 0;
+
+  const markValues = [act.markMeal, ...(Array.isArray(act.markMeals) ? act.markMeals : [])]
+    .filter((v) => v !== undefined && v !== null);
+  const unmarkValues = [act.unmarkMeal, ...(Array.isArray(act.unmarkMeals) ? act.unmarkMeals : [])]
+    .filter((v) => v !== undefined && v !== null);
+  const kykMark = act.setKykMark && typeof act.setKykMark === "object" ? act.setKykMark : {};
+  const uydumRequested = ["breakfast", "dinner"].filter((k) => kykMark[k] === "uydum");
+  const hasPositiveMark = markValues.length > 0 || uydumRequested.length > 0;
+
+  const correctionEscalation = correction && !extrasOnly && !additiveOnly
+    && (hasFoodAction || hasPositiveMark);
+  const wantsReset = !extrasOnly
+    && (act.resetDay === true || effectiveReplaceDay !== null || correctionEscalation);
+  const correctionContext = wantsReset;
+
+  // --- Uydum işaretlerinden hangileri geçerli? ---
+  const slotToKykKey = { kahvalti: "breakfast", aksam: "dinner" };
+  const kykKeyToSlot = { breakfast: "kahvalti", dinner: "aksam" };
+  const kykKeyLabel = { breakfast: "Kahvaltı", dinner: "Akşam" };
+  let allowedUydumKeys = [];
+  const uydumLogs = [];
+  if (uydumRequested.length) {
+    if (correctionContext && hasFoods) {
+      uydumLogs.push("Uydum işareti atlandı (düzeltmede listedeki yemekler toplamın kendisi, çifte sayım yok)");
+    } else if (correctionContext && pureResetText) {
+      uydumLogs.push("Uydum işareti atlandı (sadece sıfırlama istedin)");
+    } else {
+      let keys = [...uydumRequested];
+      if (explicitSlots.length === 1) {
+        const key = slotToKykKey[explicitSlots[0]];
+        if (!key) {
+          uydumLogs.push(`Uydum işareti atlandı (${SLOT_LABEL[explicitSlots[0]]} KYK öğünü değil)`);
+          keys = [];
+        } else {
+          if (keys.some((k) => k !== key)) {
+            uydumLogs.push(`KYK işareti ${kykKeyLabel[key]} öğününe yazıldı (sen ${SLOT_LABEL[explicitSlots[0]]} dedin)`);
+          }
+          keys = [key];
+        }
+      } else if (explicitSlots.length >= 2) {
+        const kept = keys.filter((k) => explicitSlots.includes(kykKeyToSlot[k]));
+        if (kept.length < keys.length) uydumLogs.push("Söylediğin öğünler dışındaki Uydum işareti atlandı");
+        keys = kept;
+      }
+      if (correctionContext && !hasFoods && keys.length === 2 && !allText && explicitSlots.length < 2) {
+        uydumLogs.push("İki öğüne birden Uydum atlandı (hangi öğün olduğunu söyle)");
+        keys = [];
+      }
+      // Ekstralar temizlenmiyorsa ve aynı öğün zaten ana yemek olarak
+      // kayıtlıysa Uydum ikinci kez sayar; yemek kaydı kazanır.
+      const extrasCleared = wantsReset || act.clearExtraFoods === true || effectiveReplaceExtra !== null;
+      if (!extrasCleared) {
+        keys = keys.filter((k) => {
+          const slot = kykKeyToSlot[k];
+          const existingMain = (next.extraFoods || [])
+            .some((f) => normalizeSlot(f.slot) === slot && isMainMealFood(f, slot));
+          if (existingMain) {
+            uydumLogs.push(`KYK ${kykKeyLabel[k]} Uydum atlandı (${SLOT_LABEL[slot]} zaten yemek olarak kayıtlı, çifte sayım yok)`);
+          }
+          return !existingMain;
+        });
+      }
+      allowedUydumKeys = keys;
+    }
+  }
 
   const doReset = () => {
     const r = resetDayFoodState(next, marks);
@@ -260,49 +453,62 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
     logs.push("Gün sıfırlandı (tikler + Uydum + ekstralar temizlendi)");
   };
 
-  const addFoodsDeduped = (foods, { useExplicitSlot }) => {
-    const added = [];
-    (foods || []).forEach((raw) => {
-      const f = cleanFood(raw, useExplicitSlot ? explicitSlot : null);
+  const addFoodsDeduped = (items) => {
+    (items || []).forEach(({ raw, slot }) => {
+      const f = cleanFood(raw, slot);
       if ((next.extraFoods || []).some((e) => isDuplicateFood(e, f))) {
         logs.push(`Zaten kayıtlı, tekrar eklenmedi: ${f.name}`);
         return;
       }
       next.extraFoods = [...(next.extraFoods || []), f];
-      added.push(f);
       dailyChanged = true;
-      logs.push(`+${f.name}${f.slot ? ` (${SLOT_LABEL[f.slot]})` : ""} (${f.kcal} kcal, ${f.protein}g P)`);
+      logs.push(`+${f.name} (${SLOT_LABEL[f.slot]}) (${f.kcal} kcal, ${f.protein}g P)`);
+      // Ana öğün yemek olarak yazıldıysa aynı plan satırının eski tiki
+      // ikinci kez sayar; yemek kaydı daha net, tik kaldırılır.
+      if (isMainMealFood(f, f.slot)) {
+        const idx = planIndexForSlot(list, f.slot);
+        if (idx >= 0 && next.checkedMeals.includes(idx)) {
+          next.checkedMeals = next.checkedMeals.filter((x) => x !== idx);
+          logs.push(`${SLOT_LABEL[slotForPlanMeal(list, idx)]} plan tiki kaldırıldı (yemek kaydı sayılıyor, çifte sayım yok)`);
+        }
+      }
     });
-    return added;
+  };
+
+  // KYK ana öğünü Uydum ile sayılıyorsa (mevcut işaret ya da bu aksiyonda
+  // geçerli olan) ayrıca yemek olarak eklenmez. Düzeltmede listedeki
+  // yemekler toplamdır; orada Uydum zaten yok sayıldığı için filtre de yok.
+  const filterUydumCovered = (items) => {
+    const cover = { ...(wantsReset ? {} : marks) };
+    allowedUydumKeys.forEach((k) => { cover[k] = "uydum"; });
+    ["breakfast", "dinner"].forEach((k) => {
+      if (k in kykMark && kykMark[k] !== "uydum") delete cover[k];
+    });
+    return (items || []).filter(({ raw, slot }) => {
+      const key = slotToKykKey[slot];
+      const covered = key && cover[key] === "uydum" && isMainMealFood(raw, slot);
+      if (covered) logs.push(`KYK öğünü Uydum ile sayıldı, ayrıca eklenmedi: ${raw.name}`);
+      return !covered;
+    });
   };
 
   // 1) Sıfırlama / günün tamamını değiştirme
-  const hasFoodAction = act.clearExtraFoods === true || Array.isArray(act.replaceExtraFoods)
-    || (Array.isArray(act.addFoods) && act.addFoods.length > 0);
-  // "ekstraları temizle" açıkça sadece ekstralar demektir, tam sıfırlama değil
-  const extrasOnly = /ekstra|eklenen/.test(normName(userText));
-  const wantsReset = act.resetDay === true
-    || Array.isArray(act.replaceDayFoods)
-    || (correction && !extrasOnly && hasFoodAction
-      && (act.clearExtraFoods === true || Array.isArray(act.replaceExtraFoods) || onlySaid));
   if (wantsReset) doReset();
 
-  if (Array.isArray(act.replaceDayFoods)) {
-    // Çok slotlu düzeltme: her yemeğin kendi slotu geçerli, eksikse açık slot
-    addFoodsDeduped(act.replaceDayFoods.map((f) => (
-      normalizeSlot(f?.slot) || !explicitSlot ? f : { ...f, slot: explicitSlot }
-    )), { useExplicitSlot: false });
+  // 2) Yemekler
+  if (effectiveReplaceDay) {
+    addFoodsDeduped(effectiveReplaceDay);
   } else {
-    // 2) Ekstra yemekler: temizle / değiştir / sil / ekle
-    if (!wantsReset && act.clearExtraFoods === true) {
+    if (!wantsReset && (act.clearExtraFoods === true
+      || (extrasOnly && act.resetDay === true && !effectiveReplaceExtra))) {
       next.extraFoods = [];
       dailyChanged = true;
       logs.push("Eklenen yemekler temizlendi (tikler ve Uydum duruyor)");
     }
-    if (Array.isArray(act.replaceExtraFoods)) {
+    if (effectiveReplaceExtra) {
       next.extraFoods = [];
       dailyChanged = true;
-      addFoodsDeduped(act.replaceExtraFoods, { useExplicitSlot: true });
+      addFoodsDeduped(filterUydumCovered(effectiveReplaceExtra));
       logs.push("Ekstra yemek listesi güncellendi");
     } else {
       if (Array.isArray(act.removeFoodNames) && act.removeFoodNames.length) {
@@ -315,29 +521,11 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
           logs.push(`${before - next.extraFoods.length} yemek çıkarıldı`);
         }
       }
-      if (Array.isArray(act.addFoods) && act.addFoods.length) {
-        // KYK öğünü hem Uydum hem yemek olarak geldiyse yemek çifte sayar
-        const kykMark = act.setKykMark || {};
-        const foods = act.addFoods.filter((raw) => {
-          const slot = explicitSlot || normalizeSlot(raw?.slot);
-          const isKykMeal = /\bkyk\b/.test(normName(raw?.name));
-          const coveredByMark = isKykMeal
-            && ((slot === "kahvalti" && (kykMark.breakfast === "uydum" || marks.breakfast === "uydum"))
-              || (slot === "aksam" && (kykMark.dinner === "uydum" || marks.dinner === "uydum")));
-          if (coveredByMark) logs.push(`KYK öğünü Uydum ile sayıldı, ayrıca eklenmedi: ${raw.name}`);
-          return !coveredByMark;
-        });
-        addFoodsDeduped(foods, { useExplicitSlot: true });
-      }
+      if (addPrepped.length) addFoodsDeduped(filterUydumCovered(addPrepped));
     }
   }
 
   // 3) Plan tikleri
-  if (act.clearCheckedMeals === true && !wantsReset) {
-    next.checkedMeals = [];
-    dailyChanged = true;
-    logs.push("Plan tikleri temizlendi");
-  }
   const resolveMealIndex = (v) => {
     if (v === "all") return "all";
     const slot = normalizeSlot(v);
@@ -345,77 +533,155 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
     const idx = Number(v) - 1;
     return Number.isInteger(idx) && idx >= 0 && idx < list.length ? idx : -1;
   };
-  const unmarks = [act.unmarkMeal, ...(Array.isArray(act.unmarkMeals) ? act.unmarkMeals : [])]
-    .filter((v) => v !== undefined && v !== null);
-  unmarks.forEach((v) => {
-    const idx = resolveMealIndex(v);
-    if (idx === "all") {
-      if (next.checkedMeals.length) { next.checkedMeals = []; dailyChanged = true; logs.push("Plan tikleri temizlendi"); }
-    } else if (idx >= 0 && next.checkedMeals.includes(idx)) {
-      next.checkedMeals = next.checkedMeals.filter((x) => x !== idx);
-      dailyChanged = true;
-      logs.push(`${SLOT_LABEL[slotForPlanMeal(list, idx)]} tiki kaldırıldı`);
+  const explicitIndices = new Set(
+    explicitSlots.map((s) => planIndexForSlot(list, s)).filter((i) => i >= 0));
+  // Değerleri indekslere açar; kullanıcının açık öğün(ler)i modeli ezer:
+  // tek öğün söylediyse her tik o öğüne iner, çok öğün söylediyse
+  // söylenmeyen öğüne tik atılamaz.
+  const expandMealValues = (values) => {
+    let indices = [];
+    let allRequested = false;
+    values.forEach((v) => {
+      if (v === "all") {
+        allRequested = true;
+        indices.push(...list.map((_, i) => i));
+      } else {
+        const idx = resolveMealIndex(v);
+        if (idx >= 0) indices.push(idx);
+      }
+    });
+    indices = [...new Set(indices)];
+    if (list.length && indices.length >= list.length) allRequested = true;
+    if (explicitSlots.length === 1) {
+      const idx = planIndexForSlot(list, explicitSlots[0]);
+      return { indices: idx >= 0 && indices.length ? [idx] : [], allRequested, remapped: !(indices.length === 1 && indices[0] === idx) };
     }
-  });
-  const marksToAdd = [act.markMeal, ...(Array.isArray(act.markMeals) ? act.markMeals : [])]
-    .filter((v) => v !== undefined && v !== null);
-  // Aynı aksiyonda aynı slota yemek eklendiyse tik çifte sayar; yemek kazanır.
-  const addedSlots = new Set((Array.isArray(act.addFoods) ? act.addFoods : [])
-    .map((f) => explicitSlot || normalizeSlot(f?.slot)).filter(Boolean));
-  marksToAdd.forEach((v) => {
-    const idx = resolveMealIndex(v);
-    if (idx === "all") {
-      if (addedSlots.size) { logs.push("Tüm öğün tiki atlandı (yemekler zaten eklendi, çifte sayım yok)"); return; }
-      next.checkedMeals = list.map((_, i) => i);
-      dailyChanged = true;
-      logs.push("Tüm öğünler işaretlendi");
-      return;
+    if (explicitSlots.length >= 2) {
+      const kept = indices.filter((i) => explicitIndices.has(i));
+      return { indices: kept, allRequested, remapped: kept.length < indices.length };
     }
-    if (idx < 0) return;
-    const slot = slotForPlanMeal(list, idx);
-    // Kullanıcı tek öğün söylediyse başka öğüne tik atılamaz
-    // ("akşam yedim" deyince kahvaltının işaretlenmesi eski bug'dı)
-    if (explicitSlot && slot !== explicitSlot && addedSlots.size) {
-      logs.push(`${SLOT_LABEL[slot]} tiki atlandı (sen ${SLOT_LABEL[explicitSlot]} dedin)`);
-      return;
-    }
-    if (addedSlots.has(slot)) {
-      logs.push(`${SLOT_LABEL[slot]} tiki atlandı (yemek zaten eklendi, çifte sayım yok)`);
-      return;
-    }
-    if (!next.checkedMeals.includes(idx)) {
-      next.checkedMeals = [...next.checkedMeals, idx].sort((a, b) => a - b);
-      dailyChanged = true;
-      logs.push(`${SLOT_LABEL[slot]} öğünü işaretlendi`);
-    }
-  });
+    return { indices, allRequested, remapped: false };
+  };
 
-  // 4) KYK Uydum işaretleri
+  if (act.clearCheckedMeals === true && !wantsReset) {
+    const targets = explicitSlots.length ? explicitIndices : null;
+    const before = next.checkedMeals.length;
+    next.checkedMeals = targets
+      ? next.checkedMeals.filter((i) => !targets.has(i))
+      : [];
+    if (next.checkedMeals.length !== before) {
+      dailyChanged = true;
+      logs.push("Plan tikleri temizlendi");
+    }
+  }
+  if (unmarkValues.length) {
+    const { indices } = expandMealValues(unmarkValues);
+    indices.forEach((idx) => {
+      if (next.checkedMeals.includes(idx)) {
+        next.checkedMeals = next.checkedMeals.filter((x) => x !== idx);
+        dailyChanged = true;
+        logs.push(`${SLOT_LABEL[slotForPlanMeal(list, idx)]} tiki kaldırıldı`);
+      }
+    });
+  }
+  if (markValues.length) {
+    if (correctionContext && hasFoods) {
+      logs.push("Plan tiki atlandı (düzeltmede listedeki yemekler toplamın kendisi, çifte sayım yok)");
+    } else if (correctionContext && pureResetText) {
+      logs.push("Plan tiki atlandı (sadece sıfırlama istedin)");
+    } else {
+      const { indices, allRequested, remapped } = expandMealValues(markValues);
+      if (allRequested && correctionContext && !allText && explicitSlots.length === 0) {
+        logs.push("Tüm öğün tiki atlandı (düzeltmede sadece söylediğin öğün sayılır)");
+      } else {
+        if (remapped && indices.length) {
+          logs.push(explicitSlots.length === 1
+            ? `Tik ${SLOT_LABEL[explicitSlots[0]]} öğününe yazıldı (sen ${SLOT_LABEL[explicitSlots[0]]} dedin)`
+            : "Söylediğin öğünler dışındaki tikler atlandı");
+        }
+        // Aynı aksiyonda yemek gelen plan satırına tik çifte sayar
+        // (akşam+gece tek satırsa gece yemeği de akşam tikini engeller).
+        const foodPlanIndices = new Set(appliedFoods
+          .map((x) => planIndexForSlot(list, x.slot)).filter((i) => i >= 0));
+        // Önceden ana yemek olarak kayıtlı öğüne de tik atılmaz
+        (next.extraFoods || []).forEach((f) => {
+          const slot = normalizeSlot(f.slot);
+          if (slot && isMainMealFood(f, slot)) {
+            const idx = planIndexForSlot(list, slot);
+            if (idx >= 0) foodPlanIndices.add(idx);
+          }
+        });
+        // Uydum'un kapsadığı plan satırına da tik atılmaz
+        const finalMarks = { ...marks };
+        ["breakfast", "dinner"].forEach((k) => {
+          if (k in kykMark && kykMark[k] !== "uydum") delete finalMarks[k];
+        });
+        allowedUydumKeys.forEach((k) => { finalMarks[k] = "uydum"; });
+        const uydumPlanIndices = new Set();
+        if (finalMarks.breakfast === "uydum") uydumPlanIndices.add(planIndexForSlot(list, "kahvalti"));
+        if (finalMarks.dinner === "uydum") {
+          uydumPlanIndices.add(planIndexForSlot(list, "aksam"));
+          uydumPlanIndices.add(planIndexForSlot(list, "gece"));
+        }
+        indices.forEach((idx) => {
+          const slot = slotForPlanMeal(list, idx);
+          if (foodPlanIndices.has(idx)) {
+            logs.push(`${SLOT_LABEL[slot]} tiki atlandı (yemek zaten eklendi, çifte sayım yok)`);
+            return;
+          }
+          if (uydumPlanIndices.has(idx)) {
+            logs.push(`${SLOT_LABEL[slot]} tiki atlandı (KYK Uydum zaten sayıyor)`);
+            return;
+          }
+          if (!next.checkedMeals.includes(idx)) {
+            next.checkedMeals = [...next.checkedMeals, idx].sort((a, b) => a - b);
+            dailyChanged = true;
+            logs.push(`${SLOT_LABEL[slot]} öğünü işaretlendi`);
+          }
+        });
+      }
+    }
+  }
+
+  // 4) KYK Uydum işaretleri (kaldırma/uymadım aynen, Uydum süzgeçten geçti)
   if (act.clearKykMarks === true && !wantsReset) {
-    if (marks.breakfast || marks.dinner) {
-      marks = {};
+    const keys = explicitSlots.length
+      ? explicitSlots.map((s) => slotToKykKey[s]).filter(Boolean)
+      : ["breakfast", "dinner"];
+    const kept = { ...marks };
+    let removed = false;
+    keys.forEach((k) => { if (kept[k]) { delete kept[k]; removed = true; } });
+    if (removed) {
+      marks = kept;
       complianceChanged = true;
       logs.push("KYK Uydum işaretleri temizlendi");
     }
   }
-  if (act.setKykMark && typeof act.setKykMark === "object") {
-    [["breakfast", "Kahvaltı"], ["dinner", "Akşam"]].forEach(([key, label]) => {
-      if (!(key in act.setKykMark)) return;
-      const v = act.setKykMark[key];
-      if (v === "uydum" || v === "uymadim") {
-        if (marks[key] !== v) {
-          marks = { ...marks, [key]: v };
-          complianceChanged = true;
-          logs.push(`KYK ${label}: ${v === "uydum" ? "Uydum (sayaca işlendi)" : "Uymadım"}`);
-        }
-      } else if (v === null && marks[key]) {
-        marks = { ...marks };
-        delete marks[key];
+  ["breakfast", "dinner"].forEach((key) => {
+    if (!(key in kykMark)) return;
+    const v = kykMark[key];
+    if (v === "uydum") return; // allowedUydumKeys üzerinden uygulanır
+    if (v === "uymadim") {
+      if (marks[key] !== v) {
+        marks = { ...marks, [key]: v };
         complianceChanged = true;
-        logs.push(`KYK ${label} işareti kaldırıldı`);
+        logs.push(`KYK ${kykKeyLabel[key]}: Uymadım`);
       }
-    });
-  }
+    } else if (v === null && marks[key]) {
+      marks = { ...marks };
+      delete marks[key];
+      complianceChanged = true;
+      logs.push(`KYK ${kykKeyLabel[key]} işareti kaldırıldı`);
+    }
+  });
+  allowedUydumKeys.forEach((key) => {
+    if (marks[key] !== "uydum") {
+      marks = { ...marks, [key]: "uydum" };
+      complianceChanged = true;
+      logs.push(`KYK ${kykKeyLabel[key]}: Uydum (sayaca işlendi)`);
+    }
+  });
+  logs.push(...uydumLogs);
 
   return { dailyLog: next, complianceDay: marks, logs, dailyChanged, complianceChanged };
 }

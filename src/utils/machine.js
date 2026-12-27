@@ -2,6 +2,7 @@
 /// kaçırılan gün telafisi ve streak hesapları. Saf fonksiyonlar, yan etki yok.
 import { calc1RM } from "./proHelpers";
 import { localDateKey } from "./storage";
+import { slotForPlanMeal } from "./dayLog";
 
 export const WEEKDAY_TO_DAYID = { 1: 1, 2: 2, 4: 3, 5: 4 }; // Pzt UA, Sal LA, Per UB, Cum LB
 export const DAYID_TO_WEEKDAY = { 1: 1, 2: 2, 3: 4, 4: 5 };
@@ -229,11 +230,13 @@ export function streakCalc(sessions, dailyLogs = {}, today = new Date()) {
 
 /// Günlük tüketim toplamları (öğün işaretleri planı eşit böler + ekstralar
 /// + opsiyonel türetilen ek toplam, örn. KYK "uydum" toplamı).
-/// extraTotals.coveredMealIndices: ek toplamın zaten kapsadığı plan öğünü
-/// indeksleri (kahvaltı 0, akşam/gece). Kullanıcı aynı öğünü hem plan
-/// listesinden tikleyip hem KYK'da "Uydum" derse plan payı ikinci kez
-/// sayılmaz; ara öğün tikleri aynen çalışır. customMeals (PT AI planı)
-/// varken indeksler plana karşılık gelmediği için düşme uygulanmaz.
+/// extraTotals.coveredMealIndices / coveredSlots: ek toplamın zaten
+/// kapsadığı öğünler (kahvaltı, akşam/gece). Kullanıcı aynı öğünü hem
+/// plan listesinden tikleyip hem KYK'da "Uydum" derse plan payı ikinci
+/// kez sayılmaz; ara öğün tikleri aynen çalışır. customMeals (PT AI
+/// planı) varken kapsama slot eşlemesiyle bulunur ("Akşam: …" satırı),
+/// slot eşleşmezse aynı sıradaki öğün kapsanmış sayılır — custom planda
+/// da tik + Uydum çifte sayılmaz.
 export function consumedTotals(dailyLog, plan, target, extraTotals = null) {
   const hasCustom = !!dailyLog?.customMeals?.length;
   const mealsList = hasCustom ? dailyLog.customMeals : plan?.meals || [];
@@ -246,14 +249,39 @@ export function consumedTotals(dailyLog, plan, target, extraTotals = null) {
   const rawChecked = [...new Set((dailyLog?.checkedMeals || [])
     .map(Number)
     .filter((i) => Number.isInteger(i) && i >= 0 && i < mealsList.length))];
-  const covered = !hasCustom && Array.isArray(extraTotals?.coveredMealIndices)
-    ? extraTotals.coveredMealIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < mealsList.length)
-    : [];
+  const coveredSet = new Set();
+  const coveredSlots = new Set(
+    Array.isArray(extraTotals?.coveredSlots) ? extraTotals.coveredSlots : []);
+  const coveredIndices = (Array.isArray(extraTotals?.coveredMealIndices)
+    ? extraTotals.coveredMealIndices : [])
+    .filter((i) => Number.isInteger(i) && i >= 0);
+  if (!hasCustom) {
+    coveredIndices.forEach((i) => { if (i < mealsList.length) coveredSet.add(i); });
+    mealsList.forEach((_, i) => {
+      if (coveredSlots.has(slotForPlanMeal(mealsList, i))) coveredSet.add(i);
+    });
+  } else {
+    const planMeals = plan?.meals || [];
+    const matchSlot = (slot) => mealsList
+      .map((_, i) => i)
+      .filter((i) => slotForPlanMeal(mealsList, i) === slot);
+    coveredIndices.forEach((i) => {
+      const slots = [slotForPlanMeal(planMeals, i)];
+      // Akşam satırı yatmadan ekini de içeriyorsa gece öğünü de kapsanır
+      if (String(planMeals[i] || "").toLocaleLowerCase("tr-TR").includes("yatmadan")) slots.push("gece");
+      const matched = slots.flatMap(matchSlot);
+      if (matched.length) matched.forEach((j) => coveredSet.add(j));
+      else if (i < mealsList.length) coveredSet.add(i); // sıra karşılığı
+    });
+    coveredSlots.forEach((slot) => matchSlot(slot).forEach((j) => coveredSet.add(j)));
+  }
+  const covered = [...coveredSet].sort((a, b) => a - b);
   const checked = rawChecked.filter((i) => !covered.includes(i)).length;
   const extra = dailyLog?.extraFoods || [];
-  const sum = (k) => checked * per[k]
+  // Toplamlar tam sayı: ondalıklı kayıtlar satır toplamıyla tutarlı yuvarlanır
+  const sum = (k) => Math.round(checked * per[k]
     + extra.reduce((s, f) => s + Math.max(0, Number(f[k]) || 0), 0)
-    + Math.max(0, Number(extraTotals?.[k]) || 0);
+    + Math.max(0, Number(extraTotals?.[k]) || 0));
   return {
     mealsList, perMeal: per, checkedCount: checked, rawCheckedCount: rawChecked.length,
     coveredMealIndices: covered, kyk: extraTotals?.hasAny ? extraTotals : null,

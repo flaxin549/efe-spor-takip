@@ -164,9 +164,15 @@ export default function App() {
     setDailyLog(log);
     setDailyLogs((prev) => (prev[dateKey] === log ? prev : { ...prev, [dateKey]: log }));
   };
-  const updateDaily = (next) => {
-    setUndoState({ dateKey, log: dailyLog });
+  // nextCompliance verilirse (gün sıfırlama / PT düzeltmesi gibi tik+Uydum
+  // birlikte değişen işlemler) Geri Al, Uydum işaretlerini de geri getirir.
+  const updateDaily = (next, nextCompliance) => {
+    setUndoState({
+      dateKey, log: dailyLog,
+      compliance: nextCompliance !== undefined ? kykCompliance : null,
+    });
     applyDailyLog(normalizeDay(next));
+    if (nextCompliance !== undefined) setKykCompliance(nextCompliance);
     clearTimeout(undoTimer.current);
     undoTimer.current = setTimeout(() => setUndoState(null), 6000);
   };
@@ -386,7 +392,11 @@ export default function App() {
       </main>
 
       {undoState && undoState.dateKey === dateKey && (
-        <button onClick={() => { applyDailyLog(undoState.log); setUndoState(null); }}
+        <button onClick={() => {
+            applyDailyLog(undoState.log);
+            if (undoState.compliance) setKykCompliance(undoState.compliance);
+            setUndoState(null);
+          }}
           className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 min-h-[48px] bg-card2 border border-lime/50 text-lime text-sm font-bold px-5 rounded-full flex items-center gap-2 shadow-card animate-pop press">
           <Undo2 size={16} /> Geri Al
         </button>
