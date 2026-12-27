@@ -813,4 +813,126 @@ ok("tur3 menüsüz öğünde tatlı ekstra + Uydum: ikisi de durur (kayıt kayb�
   assert.equal(totalKcalMenuLess(r), 320);
 });
 
+// ============================================================
+// v4.6 tur 4: extrasOnly kapsamı tam kapalı — yemeksiz söylemde
+// uydurma yemekler ve negatif aksiyonlar yok sayılır
+// Baz: 2 tik (1130) + akşam Uydum (1020) + ekstralar (825+245) = 3220
+// "Sadece ekstraları temizle" sonrası her varyantta 2150 olmalı
+// ============================================================
+const tur4Log = () => ({ checkedMeals: [0, 1], extraFoods: [{ ...AKSAM }, { ...GECE }] });
+const tur4Run = (act, userText = "sadece ekstraları temizle") => applyDayFoodActions({
+  dailyLog: tur4Log(), complianceDay: { dinner: "uydum" }, act,
+  mealsList: plan.meals, userText,
+});
+const tur4Expect2150 = (r) => {
+  assert.deepEqual(r.dailyLog.checkedMeals, [0, 1]); // tikler aynen
+  assert.deepEqual(r.complianceDay, { dinner: "uydum" }); // Uydum aynen
+  assert.deepEqual(r.dailyLog.extraFoods, []); // sadece ekstralar gitti
+  assert.equal(totalKcal(r), 2150);
+};
+ok("tur4 baz 3220, extrasOnly sonrası 2150", () => {
+  assert.equal(totalKcal({ dailyLog: tur4Log(), complianceDay: { dinner: "uydum" } }), 3220);
+  tur4Expect2150(tur4Run({ clearExtraFoods: true }));
+});
+
+// --- 1) Yemek söylenmediyse uydurma yemekler yok sayılır ---
+ok("tur4 extrasOnly + addFoods sütlaç: 2150 (2470 değil)", () => {
+  const r = tur4Run({
+    clearExtraFoods: true,
+    addFoods: [{ name: "Sütlaç", kcal: 320, protein: 4, slot: "aksam" }],
+  });
+  tur4Expect2150(r);
+  assert.ok(r.logs.some((l) => l.includes("Yemek kaydı atlandı")));
+});
+ok("tur4 extrasOnly + addFoods whey: 2150 (2270 değil)", () => {
+  tur4Expect2150(tur4Run({
+    clearExtraFoods: true,
+    addFoods: [{ name: "Whey", kcal: 120, protein: 24, slot: "ara" }],
+  }));
+});
+ok("tur4 extrasOnly model clear'ı unutup sadece uydurma yemek gönderirse ekstralar yine temizlenir", () => {
+  tur4Expect2150(tur4Run({ addFoods: [{ name: "Whey", kcal: 120, protein: 24, slot: "ara" }] }));
+});
+ok("tur4 extrasOnly + replaceExtraFoods gece lor: 2150 (2395 değil)", () => {
+  tur4Expect2150(tur4Run({ replaceExtraFoods: [GECE] }));
+});
+ok("tur4 extrasOnly + replaceDayFoods gece lor: 2150 (2395 değil)", () => {
+  tur4Expect2150(tur4Run({ replaceDayFoods: [GECE] }));
+});
+ok("tur4 extrasOnly + slotsuz uydurma yemek temizlemeyi bloklayamaz", () => {
+  const r = tur4Run({ addFoods: [{ name: "Sütlaç", kcal: 320, protein: 4 }] });
+  tur4Expect2150(r);
+  assert.ok(!r.logs.some((l) => l.includes("hangi öğün")));
+});
+ok("tur4 extrasOnly + resetDay + uydurma yemek: yine 2150", () => {
+  tur4Expect2150(tur4Run({ resetDay: true, addFoods: [AKSAM, GECE] }));
+});
+
+// --- 2) Negatif aksiyonlar yok sayılır, tikler + Uydum aynen durur ---
+ok("tur4 extrasOnly + clearCheckedMeals: 2150 (1020 değil)", () => {
+  const r = tur4Run({ clearExtraFoods: true, clearCheckedMeals: true });
+  tur4Expect2150(r);
+  assert.ok(r.logs.some((l) => l.includes("Plan tikleri kaldırılmadı")));
+});
+ok("tur4 extrasOnly + unmarkMeal/unmarkMeals: 2150", () => {
+  tur4Expect2150(tur4Run({ clearExtraFoods: true, unmarkMeal: 1 }));
+  tur4Expect2150(tur4Run({ clearExtraFoods: true, unmarkMeals: [1, 2] }));
+  tur4Expect2150(tur4Run({ clearExtraFoods: true, unmarkMeal: "all" }));
+});
+ok("tur4 extrasOnly + clearKykMarks: 2150 (1130 değil)", () => {
+  const r = tur4Run({ clearExtraFoods: true, clearKykMarks: true });
+  tur4Expect2150(r);
+  assert.ok(r.logs.some((l) => l.includes("KYK Uydum işaretleri kaldırılmadı")));
+});
+ok("tur4 extrasOnly + setKykMark null/uymadim: 2150, işaret aynen", () => {
+  tur4Expect2150(tur4Run({ clearExtraFoods: true, setKykMark: { dinner: null } }));
+  const r = tur4Run({ clearExtraFoods: true, setKykMark: { dinner: "uymadim", breakfast: "uymadim" } });
+  tur4Expect2150(r);
+  assert.ok(r.logs.some((l) => l.includes("işareti değiştirilmedi")));
+});
+ok("tur4 extrasOnly + uydurma yemek + tüm negatifler birlikte: yine 2150", () => {
+  tur4Expect2150(tur4Run({
+    clearExtraFoods: true, clearCheckedMeals: true, unmarkMeals: [1, 2],
+    clearKykMarks: true, setKykMark: { dinner: null },
+    addFoods: [{ name: "Sütlaç", kcal: 320, protein: 4, slot: "aksam" }],
+    replaceExtraFoods: [GECE],
+  }));
+});
+
+// --- 3) Meşru yollar korunur: yemek söylendiyse işlenir ---
+ok("tur4 gece lor kalsın (replaceExtraFoods): lor kalır, 2395", () => {
+  const r = tur4Run({ replaceExtraFoods: [GECE] }, "sadece ekstraları temizle, gece lor kalsın");
+  assert.deepEqual(r.dailyLog.checkedMeals, [0, 1]);
+  assert.deepEqual(r.complianceDay, { dinner: "uydum" });
+  assert.equal(r.dailyLog.extraFoods.length, 1);
+  assert.equal(r.dailyLog.extraFoods[0].slot, "gece");
+  assert.equal(totalKcal(r), 2395);
+});
+ok("tur4 gece lor kalsın (replaceDayFoods): lor kalır, 2395", () => {
+  const r = tur4Run({ replaceDayFoods: [GECE] }, "sadece ekstraları temizle, gece lor kalsın");
+  assert.deepEqual(r.dailyLog.checkedMeals, [0, 1]);
+  assert.deepEqual(r.complianceDay, { dinner: "uydum" });
+  assert.equal(r.dailyLog.extraFoods.length, 1);
+  assert.equal(totalKcal(r), 2395);
+});
+ok("tur4 yemek söylendiyse addFoods işlenir (whey içtim): 2270", () => {
+  const r = tur4Run(
+    { clearExtraFoods: true, addFoods: [{ name: "Whey", kcal: 120, protein: 24, slot: "ara" }] },
+    "sadece ekstraları temizle, bir de whey içtim",
+  );
+  assert.deepEqual(r.dailyLog.checkedMeals, [0, 1]);
+  assert.deepEqual(r.complianceDay, { dinner: "uydum" });
+  assert.equal(r.dailyLog.extraFoods.length, 1);
+  assert.equal(totalKcal(r), 2270);
+});
+ok("tur4 yemek söylense bile negatif aksiyonlar yok sayılır", () => {
+  const r = tur4Run(
+    { replaceExtraFoods: [GECE], clearCheckedMeals: true, clearKykMarks: true },
+    "sadece ekstraları temizle, gece lor kalsın",
+  );
+  assert.deepEqual(r.dailyLog.checkedMeals, [0, 1]);
+  assert.deepEqual(r.complianceDay, { dinner: "uydum" });
+  assert.equal(totalKcal(r), 2395);
+});
+
 console.log(`\n${passed} test geçti`);
