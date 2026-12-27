@@ -6,19 +6,19 @@ export const INITIAL_MARKET = [
   { id: "nohut", name: "Haşlanmış Nohut (800g)", price: 41.5, prevPrice: 24.5, weeklyQty: 1, proteinPerPack: 56, nutritionNote: "100g süzülmüş: ~139 kcal, 7g protein, 22,5g karb, 2,8g yağ (tahmini)", stock: 1, unit: "kutu", section: "Konserve", dailyUse: "Günde 150-200g süzülmüş → ~11-14g protein", priceNote: "ŞOK • 27.12.2026 fişi", history: [{ date: "2026-12-18", price: 24.5 }, { date: "2026-12-27", price: 41.5, store: "ŞOK" }] },
   { id: "ekmek", name: "Tam Buğday Ekmek (350g)", price: 45, prevPrice: 45, weeklyQty: 1, proteinPerPack: 31.5, nutritionNote: "100g: ~250 kcal, ~9g protein (tahmini)", stock: 1, unit: "paket", section: "Ekmek", dailyUse: "Günde 2 dilim ~60g → ~5,4g protein", priceNote: "BİM • 27.12.2026 fişi", history: [{ date: "2026-12-27", price: 45, store: "BİM" }] },
   { id: "burch", name: "Pirinç/Mısır Patlağı (96g)", price: 29.5, prevPrice: 29.5, weeklyQty: 2, proteinPerPack: 6.7, nutritionNote: "100g: ~387 kcal, ~7g protein, ~82g karb (tahmini)", stock: 1, unit: "paket", section: "Atıştırmalık", dailyUse: "Günde 3-4 adet ~25g → ~1,8g protein", priceNote: "A101 • 27.12.2026 fişi", history: [{ date: "2026-12-27", price: 29.5, store: "A101" }] },
-  { id: "lavas", name: "Unlux Tam Buğday Lavaş (8'li)", price: 29.5, prevPrice: 29.5, weeklyQty: 1, proteinPerPack: 32, stock: 1, unit: "paket", section: "Ekmek", history: [{ date: "2026-12-18", price: 29.5 }] },
-  { id: "yulaf", name: "Kelly's Yulaf Ezmesi (500g)", price: 36.5, prevPrice: 36.5, weeklyQty: 1, proteinPerPack: 65, stock: 1, unit: "paket", section: "Kahvaltılık", history: [{ date: "2026-12-18", price: 36.5 }] },
-  { id: "patlak", name: "Kelly's Pirinç Patlağı (100g)", price: 24.5, prevPrice: 24.5, weeklyQty: 2, proteinPerPack: 8, stock: 2, unit: "paket", section: "Atıştırmalık", history: [{ date: "2026-12-18", price: 24.5 }] },
-  { id: "uzum", name: "Simbat Kuru Üzüm (500g)", price: 74.5, prevPrice: 74.5, weeklyQty: 0.25, proteinPerPack: 15, stock: 1, unit: "paket", section: "Kuruyemiş", history: [{ date: "2026-12-18", price: 74.5 }] },
-  { id: "fistik", name: "Fıstıkçı Fıstık Ezmesi (320g)", price: 89.5, prevPrice: 89.5, weeklyQty: 0.25, proteinPerPack: 80, stock: 1, unit: "kavanoz", section: "Kahvaltılık", history: [{ date: "2026-12-18", price: 89.5 }] },
-  { id: "whey", name: "Whey Protein Tozu (1kg)", price: 950, prevPrice: 950, weeklyQty: 0.25, proteinPerPack: 750, stock: 1, unit: "paket", section: "İnternet", history: [{ date: "2026-12-18", price: 950 }] },
-  { id: "baharat", name: "Destan Tuz & Tarçın", price: 25, prevPrice: 25, weeklyQty: 0.25, proteinPerPack: 0, stock: 1, unit: "set", section: "Baharat", history: [{ date: "2026-12-18", price: 25 }] },
+  { id: "lavas", name: "Unlüx Tam Buğdaylı Proteinli Lavaş (360g)", price: 69, prevPrice: 29.5, weeklyQty: 1, proteinPerPack: 32, stock: 1, unit: "paket", section: "Ekmek", priceNote: "BİM • 25.12.2026 gözlemi (civar.co)", history: [{ date: "2026-12-18", price: 29.5 }, { date: "2026-12-25", price: 69, store: "BİM" }] },
+  { id: "yulaf", name: "Kelly's Yulaf Ezmesi (500g)", price: 45, prevPrice: 36.5, weeklyQty: 1, proteinPerPack: 65, stock: 1, unit: "paket", section: "Kahvaltılık", priceNote: "BİM • 19.12.2026-01.01.2027 kampanya (53 TL'den)", history: [{ date: "2026-12-18", price: 36.5 }, { date: "2026-12-19", price: 45, store: "BİM" }] },
+  { id: "patlak", name: "Kelly's Pirinç Patlağı (100g)", price: 24.5, prevPrice: 24.5, weeklyQty: 2, proteinPerPack: 8, stock: 2, unit: "paket", section: "Atıştırmalık", priceNote: "18.12.2026 fiyatı (güncel doğrulanamadı)", history: [{ date: "2026-12-18", price: 24.5 }] },
+  { id: "uzum", name: "Simbat Kuru Üzüm (500g)", price: 84.5, prevPrice: 74.5, weeklyQty: 0.25, proteinPerPack: 15, stock: 1, unit: "paket", section: "Kuruyemiş", priceNote: "BİM • 04-31.12.2026 indirim (89 TL'den)", history: [{ date: "2026-12-18", price: 74.5 }, { date: "2026-12-07", price: 84.5, store: "BİM" }] },
+  { id: "fistik", name: "Aves %100 Yer Fıstığı Ezmesi (320g)", price: 99, prevPrice: 89.5, weeklyQty: 0.25, proteinPerPack: 80, stock: 1, unit: "kavanoz", section: "Kahvaltılık", priceNote: "BİM • 13.12.2026 fiyat kaydı", history: [{ date: "2026-12-18", price: 89.5 }, { date: "2026-12-13", price: 99, store: "BİM" }] },
+  { id: "whey", name: "BigJoy BigWhey Classic (990g)", price: 2352.52, prevPrice: 950, weeklyQty: 0.25, proteinPerPack: 742, stock: 1, unit: "paket", section: "İnternet", priceNote: "Akakçe en ucuz • 24.12.2026", history: [{ date: "2026-12-18", price: 950 }, { date: "2026-12-24", price: 2352.52, store: "Akakçe" }] },
+  { id: "baharat", name: "Destan Tarçın (75g)", price: 34.5, prevPrice: 25, weeklyQty: 0.25, proteinPerPack: 0, stock: 1, unit: "paket", section: "Baharat", priceNote: "BİM • 26.12.2026 (tuz ayrı: Sofra 750g 12 TL)", history: [{ date: "2026-12-18", price: 25 }, { date: "2026-12-26", price: 34.5, store: "BİM" }] },
 ];
 
 // 27.12.2026 fiş fiyatlarını kayıtlı market listesine bir kez işler.
 // Stok / have / buyQty ve kullanıcının kendi ürünleri korunur; sadece
 // fiyat, ürün adı/gramaj, protein ve fiyat geçmişi güncellenir.
-const RECEIPT_IDS = ["lor", "fume", "ton", "nohut", "ekmek", "burch"];
+const RECEIPT_IDS = ["lor", "fume", "ton", "nohut", "ekmek", "burch", "lavas", "yulaf", "patlak", "uzum", "fistik", "whey", "baharat"];
 export function applyReceiptPrices20261227(market) {
   const list = Array.isArray(market) ? market : [];
   const byId = new Map(list.map((m) => [m.id, m]));
@@ -26,8 +26,9 @@ export function applyReceiptPrices20261227(market) {
     if (!RECEIPT_IDS.includes(m.id)) return m;
     const fresh = INITIAL_MARKET.find((x) => x.id === m.id);
     const history = Array.isArray(m.history) ? [...m.history] : [];
-    if (!history.some((h) => h.date === "2026-12-27" && h.price === fresh.price)) {
-      history.push({ date: "2026-12-27", price: fresh.price, store: fresh.priceNote.split(" •")[0] });
+    const lastFresh = fresh.history[fresh.history.length - 1];
+    if (lastFresh && !history.some((h) => h.date === lastFresh.date && h.price === lastFresh.price)) {
+      history.push({ ...lastFresh });
     }
     return {
       ...m,
