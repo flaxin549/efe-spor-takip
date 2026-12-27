@@ -7,7 +7,7 @@ import { askPTAI, buildSystemPrompt, buildLiveContext } from "../utils/gemini";
 import { calcMacros, localDateKey } from "../utils/storage";
 import { consumedTotals, readiness, programDayForDate, weightTrend } from "../utils/machine";
 import { listenOnce, speak, stopSpeaking, sttSupported, ttsSupported } from "../utils/speech";
-import { kykContextText, kykConsumedTotals } from "../utils/kyk";
+import { kykContextText, kykConsumedTotals, menuForDate } from "../utils/kyk";
 import { applyDayFoodActions, dayEntries } from "../utils/dayLog";
 import { MEAL_PLAN } from "../data/nutritionData";
 import { calorieAdvice } from "../utils/machine";
@@ -115,6 +115,8 @@ export default function PTAITab({
       act,
       mealsList: next.customMeals?.length ? next.customMeals : todayPlan.meals,
       userText,
+      // Menüsüz öğünde Uydum 0 sayar; yemek varken Uydum yemeği ezmesin
+      kykMenuDay: menuForDate(kykMenus, dateKey).day,
     });
     Object.assign(next, foodResult.dailyLog);
     if (foodResult.dailyChanged) dailyChanged = true;

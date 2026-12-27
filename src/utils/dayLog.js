@@ -305,9 +305,18 @@ function isMainMealFood(raw, slot) {
 ///   gelen plan tiki / Uydum yok sayılır (çifte sayım). Yemeksiz
 ///   düzeltmede tik/Uydum yeniden yazımın kendisidir ama saf
 ///   sıfırlamada ("bugünü sıfırla" + markMeal:"all") o da yok sayılır.
+/// - Saf sıfırlamada (yemek/öğün söylenmeden "bugünü sıfırla") modelin
+///   uydurduğu yemekler de yok sayılır; toplam 0 olur. Kullanıcı yemek
+///   söylediyse ("sıfırla, akşam lor yedim") bu düzeltmedir, yemek kalır.
+/// - "Sadece ekstraları temizle" kapsamında pozitif tik/Uydum aksiyonları
+///   da yok sayılır; işlem ekstralarla sınırlıdır, tikler + Uydum durur.
 /// - Aynı öğün yemek + tik/Uydum ile iki kez sayılmaz; KYK ana öğünü
-///   hem yemek hem Uydum olarak geldiyse biri kazanır.
-export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, userText } = {}) {
+///   hem yemek hem Uydum olarak geldiyse biri kazanır. Menüsüz öğünde
+///   Uydum 0 kcal sayacağı için yemek varken Uydum uygulanmaz, yemek
+///   kaydı korunur (kykMenuDay: günün menüsü, null = menü yok,
+///   undefined = bilinmiyor). Kullanıcı "uydum" demediyse aynı
+///   aksiyondaki ana yemek + Uydum'da da yemek kaydı kazanır.
+export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, userText, kykMenuDay } = {}) {
   const logs = [];
   if (!act || typeof act !== "object") {
     return { dailyLog, complianceDay: complianceDay || {}, logs, dailyChanged: false, complianceChanged: false };
@@ -326,9 +335,13 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
   const additiveOnly = /(bir de|ayrica|ek olarak|ustune)/.test(n)
     && !/toplam.*olmal|sadece|yalnizca|yanlis|sifirla/.test(n);
   const allText = /hepsi|hepsini|tumu|tum ogun|butun ogun|tamamini|tamamen|iki ogun|her iki|ikisinde/.test(n);
-  // Saf sıfırlama: yemek/öğün söylenmeden sadece silme isteği
+  // Saf sıfırlama: yemek/öğün söylenmeden sadece silme isteği.
+  // Yemek söylendiyse ("sıfırla, akşam lor yedim" / "bir de whey içtim" /
+  // "sadece lor kalsın") düzeltmedir, saf sıfırlama değildir.
   const pureResetText = /(sifirla|hepsini sil|gunu temizle|bugunu temizle)/.test(n)
-    && !/yedim|uydum|plan/.test(n) && explicitSlots.length === 0;
+    && !/\b(yedim|yemis|ictim|icmis|yiyorum|iciyorum|tukettim|kalsin)/.test(n)
+    && !/uydum|plan/.test(n) && explicitSlots.length === 0;
+  const pureReset = pureResetText && !extrasOnly;
 
   // --- Yemek listelerini slotlarıyla hazırla (slot zorunlu) ---
   const slotFromName = (name) => {
@@ -355,15 +368,20 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
     if (wholeList && invalid.length) return null;
     return prepped.filter((x) => x.slot);
   };
-  const replaceDayPrepped = Array.isArray(act.replaceDayFoods)
+  // Saf sıfırlamada modelin uydurduğu yemekler hiç hazırlanmaz: slotsuz
+  // olsalar bile "öğün sor" akışı sıfırlamayı bloklayamaz, toplam 0 olur.
+  const inventedFoodCount = [act.replaceDayFoods, act.replaceExtraFoods, act.addFoods]
+    .reduce((s, v) => s + (Array.isArray(v) ? v.length : 0), 0);
+  const replaceDayPrepped = !pureReset && Array.isArray(act.replaceDayFoods)
     ? validateFoods(prepFoods(act.replaceDayFoods, "list"), true) : null;
-  const replaceExtraPrepped = Array.isArray(act.replaceExtraFoods)
+  const replaceExtraPrepped = !pureReset && Array.isArray(act.replaceExtraFoods)
     ? validateFoods(prepFoods(act.replaceExtraFoods, "list"), true) : null;
-  const addPrepped = Array.isArray(act.addFoods)
+  const addPrepped = !pureReset && Array.isArray(act.addFoods)
     ? validateFoods(prepFoods(act.addFoods, "add"), false) : [];
-  const listRejected = (Array.isArray(act.replaceDayFoods) && !replaceDayPrepped)
-    || (Array.isArray(act.replaceExtraFoods) && !replaceExtraPrepped);
-  const allAddRejected = Array.isArray(act.addFoods) && act.addFoods.length > 0 && addPrepped.length === 0;
+  const listRejected = !pureReset && ((Array.isArray(act.replaceDayFoods) && !replaceDayPrepped)
+    || (Array.isArray(act.replaceExtraFoods) && !replaceExtraPrepped));
+  const allAddRejected = !pureReset && Array.isArray(act.addFoods)
+    && act.addFoods.length > 0 && addPrepped.length === 0;
   if (listRejected || allAddRejected) {
     // Sor akışı: öğün netleşene kadar hiçbir kayıt değişmez (veri korunur)
     logs.push("Mevcut kayıtlar korundu; öğünü söyleyince ekleyeyim.");
@@ -389,20 +407,32 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
 
   const correctionEscalation = correction && !extrasOnly && !additiveOnly
     && (hasFoodAction || hasPositiveMark);
+  // Saf sıfırlama niyeti tek başına yeter: model resetDay'i unutup sadece
+  // uydurma yemek/tik/Uydum gönderse bile gün sıfırlanır, toplam 0 olur.
   const wantsReset = !extrasOnly
-    && (act.resetDay === true || effectiveReplaceDay !== null || correctionEscalation);
+    && (pureReset || act.resetDay === true || effectiveReplaceDay !== null || correctionEscalation);
   const correctionContext = wantsReset;
 
   // --- Uydum işaretlerinden hangileri geçerli? ---
   const slotToKykKey = { kahvalti: "breakfast", aksam: "dinner" };
   const kykKeyToSlot = { breakfast: "kahvalti", dinner: "aksam" };
   const kykKeyLabel = { breakfast: "Kahvaltı", dinner: "Akşam" };
+  // Menüsüz öğünde Uydum sayaca 0 işler; aynı öğüne ana yemek de
+  // geldiyse Uydum yemeği ezemez, kayıt kaybı olur. kykMenuDay
+  // undefined ise menü durumu bilinmiyor, eski davranış sürer.
+  const menuMissing = (key) => kykMenuDay !== undefined && !(kykMenuDay?.[key]?.length);
+  const mainFoodKeys = new Set(appliedFoods
+    .filter((x) => slotToKykKey[x.slot] && isMainMealFood(x.raw, x.slot))
+    .map((x) => slotToKykKey[x.slot]));
+  const userSaidUydum = /uydum/.test(n);
   let allowedUydumKeys = [];
   const uydumLogs = [];
   if (uydumRequested.length) {
-    if (correctionContext && hasFoods) {
+    if (extrasOnly) {
+      uydumLogs.push("Uydum işareti atlandı (sadece ekstralar temizleniyor, tikler ve Uydum duruyor)");
+    } else if (correctionContext && hasFoods) {
       uydumLogs.push("Uydum işareti atlandı (düzeltmede listedeki yemekler toplamın kendisi, çifte sayım yok)");
-    } else if (correctionContext && pureResetText) {
+    } else if (correctionContext && pureReset) {
       uydumLogs.push("Uydum işareti atlandı (sadece sıfırlama istedin)");
     } else {
       let keys = [...uydumRequested];
@@ -440,6 +470,22 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
           return !existingMain;
         });
       }
+      // Aynı aksiyonda ana yemek + Uydum: menü yoksa Uydum 0 sayar ve
+      // yemek kaydı kaybolur; kullanıcı "uydum" demediyse de somut
+      // yemek kaydı modelin Uydum tahminini ezer. İki durumda da
+      // Uydum uygulanmaz, yemek korunur.
+      keys = keys.filter((k) => {
+        if (!mainFoodKeys.has(k)) return true;
+        if (menuMissing(k)) {
+          uydumLogs.push(`KYK ${kykKeyLabel[k]} Uydum atlandı (menü yok, yemek kaydı korundu)`);
+          return false;
+        }
+        if (!userSaidUydum) {
+          uydumLogs.push(`KYK ${kykKeyLabel[k]} Uydum atlandı (yemek kaydı sayılıyor, çifte sayım yok)`);
+          return false;
+        }
+        return true;
+      });
       allowedUydumKeys = keys;
     }
   }
@@ -484,6 +530,22 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
     ["breakfast", "dinner"].forEach((k) => {
       if (k in kykMark && kykMark[k] !== "uydum") delete cover[k];
     });
+    // Menüsüz öğünde mevcut Uydum 0 sayar; ana yemek geldiyse yemek
+    // kaydı kazanır ve işaret kaldırılır (menü sonra yüklenirse
+    // Uydum + yemek çifte saymasın diye işaret de durmaz).
+    (items || []).forEach(({ raw, slot }) => {
+      const key = slotToKykKey[slot];
+      if (key && cover[key] === "uydum" && !allowedUydumKeys.includes(key)
+        && menuMissing(key) && isMainMealFood(raw, slot)) {
+        delete cover[key];
+        if (marks[key] === "uydum") {
+          marks = { ...marks };
+          delete marks[key];
+          complianceChanged = true;
+          logs.push(`KYK ${kykKeyLabel[key]} Uydum işareti kaldırıldı (menü yok, yemek kaydı sayılıyor)`);
+        }
+      }
+    });
     return (items || []).filter(({ raw, slot }) => {
       const key = slotToKykKey[slot];
       const covered = key && cover[key] === "uydum" && isMainMealFood(raw, slot);
@@ -494,13 +556,19 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
 
   // 1) Sıfırlama / günün tamamını değiştirme
   if (wantsReset) doReset();
+  if (pureReset && inventedFoodCount > 0) {
+    logs.push("Yemek kaydı atlandı (sadece sıfırlama istedin)");
+  }
 
   // 2) Yemekler
   if (effectiveReplaceDay) {
     addFoodsDeduped(effectiveReplaceDay);
   } else {
-    if (!wantsReset && (act.clearExtraFoods === true
-      || (extrasOnly && act.resetDay === true && !effectiveReplaceExtra))) {
+    // "Sadece ekstraları temizle" niyeti tek başına yeter: model
+    // clearExtraFoods'u unutup sadece uydurma tik/Uydum gönderse bile
+    // ekstralar temizlenir, tikler + Uydum durur.
+    if (!wantsReset && !effectiveReplaceExtra
+      && (act.clearExtraFoods === true || extrasOnly)) {
       next.extraFoods = [];
       dailyChanged = true;
       logs.push("Eklenen yemekler temizlendi (tikler ve Uydum duruyor)");
@@ -585,9 +653,11 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
     });
   }
   if (markValues.length) {
-    if (correctionContext && hasFoods) {
+    if (extrasOnly) {
+      logs.push("Plan tiki atlandı (sadece ekstralar temizleniyor, tikler ve Uydum duruyor)");
+    } else if (correctionContext && hasFoods) {
       logs.push("Plan tiki atlandı (düzeltmede listedeki yemekler toplamın kendisi, çifte sayım yok)");
-    } else if (correctionContext && pureResetText) {
+    } else if (correctionContext && pureReset) {
       logs.push("Plan tiki atlandı (sadece sıfırlama istedin)");
     } else {
       const { indices, allRequested, remapped } = expandMealValues(markValues);

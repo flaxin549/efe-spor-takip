@@ -615,4 +615,202 @@ ok("önceden kayıtlı KYK ana öğünü + tik/Uydum ikinci kez sayılmaz", () =
   assert.equal(totalKcal(r3), 825);
 });
 
+// ============================================================
+// v4.6 tur 3: extrasOnly pozitif işaretler, saf sıfırlamada yemek,
+// menüsüz öğünde Uydum'un yemeği ezmesi
+// ============================================================
+
+// --- 1) "Sadece ekstraları temizle" + uydurma tik/Uydum şişiremez ---
+ok("tur3 extrasOnly + markMeal all: tik atılmaz, toplam 0 (2260 değil)", () => {
+  const r = applyDayFoodActions({
+    dailyLog: { checkedMeals: [], extraFoods: [{ ...AKSAM }, { ...GECE }] },
+    complianceDay: {},
+    act: { clearExtraFoods: true, markMeal: "all" },
+    mealsList: plan.meals, userText: "sadece ekstraları temizle",
+  });
+  assert.deepEqual(r.dailyLog.checkedMeals, []);
+  assert.deepEqual(r.dailyLog.extraFoods, []);
+  assert.equal(totalKcal(r), 0);
+  assert.ok(r.logs.some((l) => l.includes("Plan tiki atlandı")));
+});
+ok("tur3 extrasOnly + setKykMark: Uydum atılmaz, mevcut tikler durur", () => {
+  const r = applyDayFoodActions({
+    dailyLog: { checkedMeals: [0, 1], extraFoods: [{ ...GECE }] },
+    complianceDay: {},
+    act: { clearExtraFoods: true, setKykMark: { breakfast: "uydum", dinner: "uydum" } },
+    mealsList: plan.meals, userText: "sadece ekstraları temizle",
+  });
+  assert.deepEqual(r.dailyLog.checkedMeals, [0, 1]);
+  assert.deepEqual(r.complianceDay, {});
+  assert.deepEqual(r.dailyLog.extraFoods, []);
+  assert.equal(totalKcal(r), 1130); // 2 tik; uydurma Uydum +558 şişiremez
+  assert.ok(r.logs.some((l) => l.includes("Uydum işareti atlandı")));
+});
+ok("tur3 extrasOnly + tik + Uydum birlikte: ikisi de yok sayılır", () => {
+  const r = applyDayFoodActions({
+    dailyLog: inflatedLog, complianceDay: { dinner: "uydum" },
+    act: { clearExtraFoods: true, markMeal: "all", setKykMark: { breakfast: "uydum" } },
+    mealsList: plan.meals, userText: "sadece ekstraları temizle",
+  });
+  assert.deepEqual(r.dailyLog.checkedMeals, [0, 1, 2, 3]); // mevcut tikler aynen
+  assert.deepEqual(r.complianceDay, { dinner: "uydum" }); // mevcut Uydum aynen
+  assert.deepEqual(r.dailyLog.extraFoods, []);
+  assert.equal(totalKcal(r), 2715); // ekstralar çıktı, başka hiçbir şey değişmedi
+});
+ok("tur3 extrasOnly model clear'ı unutup sadece tik gönderirse ekstralar yine temizlenir", () => {
+  const r = applyDayFoodActions({
+    dailyLog: { checkedMeals: [0], extraFoods: [{ ...AKSAM }, { ...GECE }] },
+    complianceDay: {},
+    act: { markMeal: "all" },
+    mealsList: plan.meals, userText: "sadece ekstraları temizle",
+  });
+  assert.deepEqual(r.dailyLog.checkedMeals, [0]);
+  assert.deepEqual(r.dailyLog.extraFoods, []);
+  assert.equal(totalKcal(r), 565);
+});
+
+// --- 2) Saf sıfırlama + uydurma yemek: toplam 0 ---
+ok("tur3 bugünü sıfırla + resetDay + addFoods: 0 (825 değil)", () => {
+  const r = applyDayFoodActions({
+    dailyLog: inflatedLog, complianceDay: bothUydum,
+    act: { resetDay: true, addFoods: [AKSAM] },
+    mealsList: plan.meals, userText: "bugünü sıfırla",
+  });
+  assert.deepEqual(r.dailyLog.checkedMeals, []);
+  assert.deepEqual(r.dailyLog.extraFoods, []);
+  assert.deepEqual(r.complianceDay, {});
+  assert.equal(totalKcal(r), 0);
+  assert.ok(r.logs.some((l) => l.includes("Yemek kaydı atlandı")));
+});
+ok("tur3 saf sıfırlamada yemek her yoldan yok sayılır (add/replaceDay/replaceExtra)", () => {
+  [{ addFoods: [AKSAM] }, { replaceDayFoods: [AKSAM, GECE] }, { replaceExtraFoods: [AKSAM] },
+   { resetDay: true, addFoods: [AKSAM, GECE], markMeal: "all", setKykMark: bothUydum },
+  ].forEach((act) => {
+    const r = applyDayFoodActions({
+      dailyLog: inflatedLog, complianceDay: bothUydum, act,
+      mealsList: plan.meals, userText: "bugünü sıfırla",
+    });
+    assert.equal(totalKcal(r), 0, JSON.stringify(act));
+    assert.deepEqual(r.dailyLog.extraFoods, []);
+  });
+});
+ok("tur3 saf sıfırlamada slotsuz uydurma yemek sıfırlamayı bloklayamaz", () => {
+  const r = applyDayFoodActions({
+    dailyLog: inflatedLog, complianceDay: { dinner: "uydum" },
+    act: { resetDay: true, addFoods: [{ name: "Lor", kcal: 200, protein: 20 }] },
+    mealsList: plan.meals, userText: "bugünü sıfırla",
+  });
+  assert.equal(totalKcal(r), 0);
+  assert.deepEqual(r.dailyLog.checkedMeals, []);
+});
+ok("tur3 yemek söylendiyse sıfırlama düzeltmedir, yemek kalır", () => {
+  const r1 = applyDayFoodActions({
+    dailyLog: inflatedLog, complianceDay: bothUydum,
+    act: { resetDay: true, addFoods: [AKSAM, GECE] },
+    mealsList: plan.meals, userText: "sıfırla sadece akşam ve gece yedim",
+  });
+  assert.equal(totalKcal(r1), 1070);
+  const r2 = applyDayFoodActions({
+    dailyLog: inflatedLog, complianceDay: bothUydum,
+    act: { resetDay: true, addFoods: [{ name: "Whey", kcal: 120, protein: 24, slot: "ara" }] },
+    mealsList: plan.meals, userText: "bugünü sıfırla bir de whey içtim",
+  });
+  assert.equal(totalKcal(r2), 120);
+});
+
+// --- 3) Menüsüz öğünde Uydum yemeği ezemez ---
+const totalKcalMenuLess = (r) => {
+  const kt = kykConsumedTotals({
+    kykMenus: { days: {}, months: {} },
+    compliance: { "2027-03-01": r.complianceDay }, // gömülü menü yok
+    dateKey: "2027-03-01", plan,
+    ctx: { isTraining: true, goal: "cut", trendStatus: "ontrack" },
+  });
+  return consumedTotals(r.dailyLog, plan, target, kt).kcal;
+};
+ok("tur3 menüsüz akşam: yemek + yanlış anahtarlı Uydum, yemek korunur (825, 0 değil)", () => {
+  const r = applyDayFoodActions({
+    dailyLog: emptyLog, complianceDay: {},
+    act: { addFoods: [AKSAM], setKykMark: { breakfast: "uydum" } },
+    mealsList: plan.meals, userText: "akşam KYK yemeği yedim",
+    kykMenuDay: null,
+  });
+  assert.equal(r.dailyLog.extraFoods.length, 1);
+  assert.deepEqual(r.complianceDay, {});
+  assert.equal(totalKcalMenuLess(r), 825);
+});
+ok("tur3 menüsüz akşamda kullanıcı uydum dese bile yemek korunur", () => {
+  const r = applyDayFoodActions({
+    dailyLog: emptyLog, complianceDay: {},
+    act: { addFoods: [AKSAM], setKykMark: { dinner: "uydum" } },
+    mealsList: plan.meals, userText: "akşam KYK'ya uydum",
+    kykMenuDay: { breakfast: ["Omlet"], dinner: null },
+  });
+  assert.equal(r.dailyLog.extraFoods.length, 1);
+  assert.deepEqual(r.complianceDay, {});
+  assert.equal(totalKcalMenuLess(r), 825);
+  assert.ok(r.logs.some((l) => l.includes("menü yok, yemek kaydı korundu")));
+});
+ok("tur3 menüsüz öğünde mevcut Uydum + ana yemek: işaret kalkar, yemek sayılır", () => {
+  const r = applyDayFoodActions({
+    dailyLog: emptyLog, complianceDay: { dinner: "uydum" },
+    act: { addFoods: [AKSAM] },
+    mealsList: plan.meals, userText: "akşam KYK yedim yaz",
+    kykMenuDay: null,
+  });
+  assert.equal(r.dailyLog.extraFoods.length, 1);
+  assert.deepEqual(r.complianceDay, {});
+  assert.equal(r.complianceChanged, true);
+  assert.equal(totalKcalMenuLess(r), 825);
+});
+ok("tur3 menüsüz kahvaltı: yemek + yanlış anahtarlı Uydum, yemek korunur", () => {
+  const r = applyDayFoodActions({
+    dailyLog: emptyLog, complianceDay: {},
+    act: {
+      addFoods: [{ name: "Kahvaltı tabağı", kcal: 600, protein: 30, slot: "kahvalti" }],
+      setKykMark: { dinner: "uydum" },
+    },
+    mealsList: plan.meals, userText: "kahvaltıda şunları yedim",
+    kykMenuDay: { breakfast: null, dinner: ["Tavuk"] },
+  });
+  assert.equal(r.dailyLog.extraFoods.length, 1);
+  assert.deepEqual(r.complianceDay, {});
+  assert.equal(totalKcalMenuLess(r), 600);
+});
+ok("tur3 menü varsa uydum denince Uydum kazanır (eski davranış)", () => {
+  const r = applyDayFoodActions({
+    dailyLog: emptyLog, complianceDay: {},
+    act: { addFoods: [AKSAM], setKykMark: { dinner: "uydum" } },
+    mealsList: plan.meals, userText: "akşam KYK'ya uydum",
+    kykMenuDay: { breakfast: ["Omlet"], dinner: ["Tavuk"] },
+  });
+  assert.equal(r.dailyLog.extraFoods.length, 0);
+  assert.equal(r.complianceDay.dinner, "uydum");
+  assert.equal(totalKcal(r), 1020);
+});
+ok("tur3 kullanıcı uydum demediyse ana yemek + Uydum'da yemek kaydı kazanır", () => {
+  const r = applyDayFoodActions({
+    dailyLog: emptyLog, complianceDay: {},
+    act: { addFoods: [AKSAM], setKykMark: { dinner: "uydum" } },
+    mealsList: plan.meals, userText: "akşam KYK yemeği yedim",
+  });
+  assert.equal(r.dailyLog.extraFoods.length, 1);
+  assert.deepEqual(r.complianceDay, {});
+  assert.equal(totalKcal(r), 825);
+});
+ok("tur3 menüsüz öğünde tatlı ekstra + Uydum: ikisi de durur (kayıt kaybı yok)", () => {
+  const r = applyDayFoodActions({
+    dailyLog: emptyLog, complianceDay: {},
+    act: {
+      setKykMark: { dinner: "uydum" },
+      addFoods: [{ name: "Sütlaç", kcal: 320, protein: 4, slot: "aksam" }],
+    },
+    mealsList: plan.meals, userText: "akşam KYK'ya uydum bir de sütlaç yedim",
+    kykMenuDay: null,
+  });
+  assert.equal(r.complianceDay.dinner, "uydum");
+  assert.equal(r.dailyLog.extraFoods.length, 1);
+  assert.equal(totalKcalMenuLess(r), 320);
+});
+
 console.log(`\n${passed} test geçti`);
