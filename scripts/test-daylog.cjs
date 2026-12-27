@@ -2280,4 +2280,103 @@ ok("tur11 olumsuz devam kilit değildir: devam etmek istemiyorum + planı deği�
   assert.equal(totalKcal(r), 2090);
 });
 
+// ============================================================
+// v4.6 tur 12: yalın "planla devam, whey içtim ekle" (+ devam
+// lütfen, aynı planla devam) semantik kilit, devam kipleri
+// (edilsin/ediliyor/edilecek/etmeyi istiyorum/etmeyi
+// düşünüyorum) kilit, ters olumsuz "değiştirilmesin plan" kilit,
+// "devam planla, whey içtim ekle" plan emri değildir + kilit.
+// Baz yine 3220; whey ile 3340, extrasOnly sonrası 2150 olmalı.
+// ============================================================
+const tur12LockTexts = [
+  // 1) Yalın planla devam
+  "planla devam, whey içtim ekle",
+  "planla devam lütfen, whey içtim ekle",
+  "aynı planla devam, whey içtim ekle",
+  // 2) Devam kipleri
+  "planla devam edilsin, whey içtim ekle",
+  "planla devam ediliyor, whey içtim ekle",
+  "planla devam edilecek, whey içtim ekle",
+  "planla devam etmeyi istiyorum, whey içtim ekle",
+  "planla devam etmeyi düşünüyorum, whey içtim ekle",
+  // 3) Ters olumsuz plan fiili (nesne fiilden sonra)
+  "değiştirilmesin plan, whey içtim ekle",
+  "değiştirmesinler planı, whey içtim ekle",
+  "güncellenmesin menü, whey içtim ekle",
+  "revize edilmesin plan, whey içtim ekle",
+  // 4) Devam planla: plan emri değil, kilit
+  "devam planla, whey içtim ekle",
+  "devam planla lütfen, whey içtim ekle",
+];
+ok("tur12 yalın/kipli/ters devam + değiştirilmesin plan niyeti algısı", () => {
+  tur12LockTexts.forEach((t) => {
+    assert.equal(isMealPlanChangeIntent(t), false, t);
+    assert.equal(isExtrasOnlyIntent(t), false, t);
+    assert.equal(isCorrectionIntent(t), false, t);
+  });
+  // Meşru emirler korunur
+  assert.equal(isMealPlanChangeIntent("bugünü planla"), true);
+  assert.equal(isMealPlanChangeIntent("günü planlar mısın"), true);
+  assert.equal(isMealPlanChangeIntent("plan değiştirilsin"), true);
+  assert.equal(isMealPlanChangeIntent("değiştirilsin plan"), true);
+  // Olumsuz devam kilit değildir
+  assert.equal(isMealPlanChangeIntent("planla devam etmek istemiyorum, planı değiştir"), true);
+  assert.equal(isMealPlanChangeIntent("planla devam etmeyi istemiyorum, planı değiştir"), true);
+  assert.equal(isMealPlanChangeIntent("planla devam etmeyi düşünmüyorum, planı değiştir"), true);
+});
+ok("tur12 kilit + whey: her sapmada 3340, kayıtlar korunur, replaceMeals ezemez", () => {
+  tur12LockTexts.forEach((text) => {
+    tur7SapmaActs.forEach((act) => {
+      const r = tur5Run(act, text, tur7Log());
+      if (act.replaceMeals) assert.equal(r.planResult.applied, false, text);
+      tur7Expect3340(r, text);
+    });
+  });
+});
+ok("tur12 kilit yemeksiz: kayıtlar aynen 3220, uydurma yemek yok", () => {
+  ["planla devam", "planla devam edilsin", "değiştirilmesin plan",
+   "devam planla",
+  ].forEach((text) => {
+    [{ clearExtraFoods: true }, { resetDay: true },
+     { replaceDayFoods: [AKSAM] }, { addFoods: [WHEY] },
+     { replaceMeals: INVENTED_MEALS },
+    ].forEach((act) => {
+      const r = tur5Run(act, text, tur7Log());
+      if (act.replaceMeals) assert.equal(r.planResult.applied, false, text);
+      assert.deepEqual(r.dailyLog.customMeals, CUSTOM_MEALS, text);
+      assert.deepEqual(r.dailyLog.checkedMeals, [0, 1], text);
+      assert.deepEqual(r.complianceDay, { dinner: "uydum" }, text);
+      assert.equal(r.dailyLog.extraFoods.length, 2, text);
+      assert.equal(totalKcal(r), 3220, text);
+    });
+  });
+});
+ok("tur12 kilit + açık extrasOnly: sadece ekstralar gider, 2150", () => {
+  ["planla devam, sadece ekstraları temizle",
+   "planla devam ediliyor, sadece ekstraları temizle",
+   "değiştirilmesin plan, sadece ekstraları temizle",
+   "devam planla, sadece ekstraları temizle",
+  ].forEach((text) => {
+    const r = tur5Run(
+      { clearExtraFoods: true, resetDay: true, replaceMeals: INVENTED_MEALS },
+      text, tur7Log(),
+    );
+    assert.equal(r.planResult.applied, false, text);
+    assert.deepEqual(r.dailyLog.customMeals, CUSTOM_MEALS, text);
+    tur4Expect2150(r);
+  });
+});
+ok("tur12 meşru yolları bozmaz: bugünü planla / değiştirilsin plan / olumsuz devam", () => {
+  const NEW_MEALS = ["Kahvaltı: omlet", "Ara öğün: lor", "Ara öğün: whey", "Akşam: tavuk + yatmadan lor"];
+  ["bugünü planla", "değiştirilsin plan",
+   "planla devam etmeyi istemiyorum, planı değiştir",
+  ].forEach((text) => {
+    const r = tur5Run({ replaceMeals: NEW_MEALS }, text, tur7Log());
+    assert.equal(r.planResult.applied, true, text);
+    assert.deepEqual(r.dailyLog.customMeals, NEW_MEALS, text);
+    assert.deepEqual(r.dailyLog.checkedMeals, [], text);
+    assert.equal(totalKcal(r), 2090, text);
+  });
+});
+
 console.log(`\n${passed} test geçti`);

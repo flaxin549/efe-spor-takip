@@ -254,7 +254,11 @@ function isNegativeImperativeOccurrence(occ) {
 /// "planla oynanmasın/kurcalanmasın", "kayıtlarla oynanmasın".
 /// "Planla uğraşma/uğraşmayın/uğraşılmasın" da kilittir (planla
 /// vasıta eki almış isimdir, "planla" emri değildir), "planla
-/// devam ediyorum/ediyoruz/et" de öyle (plan aynen sürüyor).
+/// devam ediyorum/ediyoruz/et" de öyle (plan aynen sürüyor);
+/// yalın "planla devam, whey içtim ekle" / "planla devam lütfen"
+/// / "aynı planla devam", kipler "devam edilsin/ediliyor/
+/// edilecek/etmeyi istiyorum/etmeyi düşünüyorum", ters "devam
+/// planla" ve ters olumsuz "değiştirilmesin plan" da kilittir.
 /// Olumlu karşılıkları kilit değildir: "plana dokun, değiştir",
 /// "planı boz, yeni plan yaz", "plan değişikliği olsun",
 /// "kayıtlara dokunulsun", "gece lor kalsın" (yemek adı, kayıt
@@ -322,20 +326,40 @@ function hasSemanticRecordLock(n) {
     .some((o) => isNegativeImperativeOccurrence(o)
       && o.before.slice(-3).some((w) => /^(isaret|tik|uydum)/.test(w)));
   if (markAddBan) return true;
-  // Planla devam etmek planın aynen sürmesidir, kilittir:
-  // "planla devam ediyorum/ediyoruz/edeceğim/et/edelim",
-  // "planla devam etmek istiyorum". Olumsuz devam kilit değildir:
-  // "planla devam etmek istemiyorum" plan değişikliğine açıktır.
-  if (/\bplanla\s+devam\s+(?:et|edin|ediniz|etsin|etsinler|edelim|ediyorum|ediyoruz|ediyorsun|ediyorsunuz|edecegim|edecegiz|etmek\s+(?:istiyorum|isterim|istiyoruz))\b/.test(n)) return true;
-  if (/\bplanla\s+devam\s*$/.test(n)) return true;
+  // Planla devam etmek planın aynen sürmesidir, kilittir: yalın
+  // "planla devam, whey içtim ekle" / "planla devam lütfen" /
+  // "aynı planla devam" da, kipler de ("devam et/ediyorum/
+  // edilsin/ediliyor/edilecek/etmeyi istiyorum/etmeyi
+  // düşünüyorum") ve ters "devam planla, whey içtim ekle" de
+  // öyle (planla burada vasıta eki almış isimdir, "planla" emri
+  // değildir; meşru emir "bugünü planla" korunur). Olumsuz devam
+  // kilit değildir: "planla devam etmek/etmeyi istemiyorum",
+  // "devam etme/etmeyeceğim/edemiyorum/edilmesin" plan
+  // değişikliğine açıktır.
+  const devamNegative = /\bplanla\s+(?:aynen\s+|ayni\s+sekilde\s+)?devam\s+(?:etme(?:yin|yiniz|sin|sinler|sene|yelim|yalim)?(?![a-z])|etm(?:iyorum|iyoruz|iyorsun|iyorsunuz|em|ez|eyece\w*)|edem\w*|edilme\w*|(?:etmek|etmeyi)\s+(?:istem\w*|dusunm\w*|yok\b)|etmey[ea]\s+gerek\s+yok\b)/.test(n)
+    || /\bdevam\s+(?:etme\w*|etm\w*|edem\w*|edilme\w*)\s+planla\b/.test(n);
+  if (!devamNegative
+    && /\b(?:planla\s+(?:aynen\s+|ayni\s+sekilde\s+)?devam|devam\s+planla)\b/.test(n)) return true;
+  // Ters olumsuz plan fiili de kilittir (nesne fiilden sonra):
+  // "değiştirilmesin plan, whey içtim ekle", "değiştirmesinler
+  // planı", "güncellenmesin menü". Olumlu ters kilit değildir:
+  // "değiştirilsin plan" / "değiştir planı" meşru istektir.
+  const invertedNegativeChange = verbOccurrences(n, ["degistir", "guncelle", "yenile", "duzenle", "ayarla"])
+    .some((o) => isNegativeVerbOccurrence(o)
+      && o.after.split(" ").filter(Boolean).slice(0, 3)
+        .some((w) => recordObject.test(w)));
+  if (invertedNegativeChange) return true;
   // Plan revize/optimize edilmesin: olumsuzluk edilgen et
   // fiilindedir ("revize etme" olumsuz plan fiili yolundan geçer,
-  // "revize edilmesin/edilmemeli/edilmeden" buradan).
+  // "revize edilmesin/edilmemeli/edilmeden" buradan; ters
+  // "revize edilmesin plan" da öyle, nesne fiilden sonra olabilir).
   const revizePassiveBan = verbOccurrences(n, ["ed"]).some((o) => (
     /^(?:[iu][ln]|n)m/.test(o.suffix)
     && isNegativeOrNonRequestVerbForm(`${o.suffix} ${o.after}`)
     && /\b(revize|optimize)\b/.test(o.before.join(" "))
-    && o.before.slice(-6).some((w) => recordObject.test(w))
+    && (o.before.slice(-6).some((w) => recordObject.test(w))
+      || o.after.split(" ").filter(Boolean).slice(0, 3)
+        .some((w) => recordObject.test(w)))
   ));
   if (revizePassiveBan) return true;
   // "Uydum demedim/demiyorum": uyum bildirimi reddi, kayıt kilidi
@@ -435,7 +459,7 @@ function userMentionedFoodFromText(n, semanticLock) {
   const nonFoodNoun = /^(isaret|tik|uydum|plan|kayit|menu|ogun|gun|bugun|ekstra|eklenen|sey|hicbir)/;
   // Önceki cümlenin fiili / bağlaç: ekle'nin nesnesi değildir,
   // nesne fiilden sonra aranır ("bırak, ekle whey")
-  const clauseBoundary = /^(sakin|asla|sadece|yalnizca|ve|ama|birak\w*|dokun\w*|kalsin|dursun|temizle\w*|sil\w*|kaldir\w*|duzelt\w*|sifirla\w*|bozma\w*|elleme\w*|kurcala\w*|oyna\w*|karisma\w*|surme\w*|degistir\w*|guncelle\w*|yenile\w*|yapma\w*|etme\w*)$/;
+  const clauseBoundary = /^(sakin|asla|sadece|yalnizca|ve|ama|birak\w*|dokun\w*|kalsin|dursun|temizle\w*|sil\w*|kaldir\w*|duzelt\w*|sifirla\w*|bozma\w*|elleme\w*|kurcala\w*|oyna\w*|karisma\w*|surme\w*|degistir\w*|guncelle\w*|yenile\w*|yapma\w*|etme\w*|planla|devam)$/;
   return verbOccurrences(n, ["ekle"]).some((o) => {
     const positive = /^(?:yin|yiniz|yiver(?:in)?|sene|sana)?$/.test(o.suffix)
       || (/^r$/.test(o.suffix) && /^(misin|misiniz)\b/.test(o.after))
@@ -710,9 +734,10 @@ function isNegativeOrNonRequestVerbForm(rest) {
 /// değildir; meşru emir "bugünü planla" korunur. Edilgen olumsuz
 /// da hayırdır: "plan değiştirilmesin/güncellenmesin/revize
 /// edilmesin", "planla oynanmasın/kurcalanmasın/uğraşılmasın".
-/// "Planla uğraşma/uğraşmayın" kilit, "planla devam ediyorum"
+/// "Planla uğraşma/uğraşmayın" kilit, "planla devam ediyorum" /
+/// yalın "planla devam" / "devam planla" / "değiştirilmesin plan"
 /// semantik kilit, "planla aram iyi / planla uyumluyum" ise
-/// sadece durum bildirimidir: üçü de plan emri değildir,
+/// sadece durum bildirimidir: hiçbiri plan emri değildir,
 /// replaceMeals planı ezemez. Plan kelimesinin geçmesi yetmez,
 /// değiştirme/oluşturma fiili olumlu istek kipiyle gerekir.
 export function isMealPlanChangeIntent(text) {
@@ -739,6 +764,10 @@ export function isMealPlanChangeIntent(text) {
   // anlaşıyorum") ile çoğul isim ("planlar kalsın") emir değildir.
   for (const planla of n.matchAll(/\b(planla|planlar)\b/g)) {
     const nextWord = n.slice(planla.index + planla[0].length).trim().split(" ")[0] || "";
+    // "devam planla" vasıta eki almış isimdir, plan emri değildir
+    // (semantik kilit yukarıda da yakalar; burada da açıkça ayrılır)
+    const prevWord = n.slice(0, planla.index).trim().split(" ").pop() || "";
+    if (prevWord === "devam") continue;
     if (/^(oyna\w*|kurcala\w*|dokun\w*|elle\w*|bozma\w*|karis\w*|ugras\w*|aram\w*|uyum\w*|iyiyim|mutluyum|anlas\w*|ilgili|alakali|hakkinda|birlikte|devam|kalsin|dursun|degismesin)$/
       .test(nextWord)) continue;
     if (!warned(planla, planla[1]) && !warnedAfter(planla)) return true;
@@ -750,6 +779,15 @@ export function isMealPlanChangeIntent(text) {
   for (const match of n.matchAll(changeRe)) {
     if (!warned(match, match[2]) && !isNegativeOrNonRequestVerbForm(match[3] || "")) return true;
   }
+  // Ters olumlu da istektir: "değiştirilsin plan", "değiştir
+  // planı" (ters olumsuz "değiştirilmesin plan" semantik kilittir,
+  // yukarıda elendi; konuşanın kendi eylemi "değiştirdim planı"
+  // istek değildir).
+  const invertedChange = verbOccurrences(n, ["degistir", "guncelle", "yenile", "duzenle", "ayarla"])
+    .some((o) => !isNegativeVerbOccurrence(o)
+      && o.after.split(" ").filter(Boolean).slice(0, 3)
+        .some((w) => /^(plan|ogun|menu|diyet)/.test(w)));
+  if (invertedChange) return true;
   // "öğün planını düzelt" / "planı hemen düzelt": düzelt sadece
   // nesneye bitişik ya da zarf aralığıyla plan değişikliğidir
   // ("plan kaydını düzelt" kayıt düzeltmesidir, plan değişmez).
