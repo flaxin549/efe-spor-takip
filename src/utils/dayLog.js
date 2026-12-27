@@ -263,9 +263,15 @@ function isNegativeImperativeOccurrence(occ) {
 /// gibi/hep/yine devam", kipli ters "devam edelim/edeceğim/
 /// edilsin/ediliyor/edilecek/etmeyi istiyorum/etmeyi
 /// düşünüyorum/et/aynen/böyle planla", ters geçişsiz olumsuz
-/// "değişmesin plan/menü" ve argo "planla devamke / devamke
-/// planla" da kilittir. Olumsuz dilek devam kilit değildir:
-/// "planla devam etmeyesin/etmeyeyim, planı değiştir" meşru
+/// "değişmesin plan/menü", belirteçli ters "devam edelim bu
+/// planla / devam bu/aynı planla / devam edilsin/ediliyor bu
+/// planla / devam edelim aynı planla", zarf eşanlamları "planla
+/// bu/mevcut/şimdiki/olduğu haliyle/aynısıyla/hiç değişmeden/
+/// aynı/normal devam" ve argo "planla devamkee / devamkeee
+/// planla / devam kanka planla / devamke kanka planla" da
+/// kilittir. Olumsuz dilek devam kilit değildir:
+/// "planla devam etmeyesin/etmeyeyim/etmeyesinler, planı
+/// değiştir" meşru
 /// plan değişikliğidir, uygulanır.
 /// Olumlu karşılıkları kilit değildir: "plana dokun, değiştir",
 /// "planı boz, yeni plan yaz", "plan değişikliği olsun",
@@ -276,19 +282,23 @@ function isNegativeImperativeOccurrence(occ) {
 /// uyumluyum" kilit değildir ama plan emri de değildir (aşağıda
 /// isMealPlanChangeIntent planla vasıta ekini ayırır).
 /// "Planla devam" kalıbının parçaları (normalize edilmiş metin):
-/// zarf aralığı ("planla böyle/bu şekilde/olduğu gibi/eskisi
-/// gibi/hep/yine/aynen/aynı şekilde devam"), ters kipler ("devam
-/// edelim/edeceğim/edilsin/ediliyor/edilecek/etmeyi istiyorum/
-/// etmeyi düşünüyorum/et/aynen/böyle planla") ve olumsuz devam
-/// ("devam etmeyesin/etmeyeyim/etme/etmeyi istemiyorum" kilit
-/// değildir). Argo "devamke" de devam sayılır.
-const DEVAM_ADVERB = "(?:boyle|bu sekilde|oldugu gibi|eskisi gibi|hep|yine|aynen|ayni sekilde)";
+/// zarf aralığı ("planla böyle/bu şekilde/olduğu gibi/olduğu
+/// haliyle/eskisi gibi/hep/yine/aynen/aynı şekilde/aynısıyla/
+/// hiç değişmeden/bu/aynı/mevcut/şimdiki/normal/kanka devam"),
+/// ters kipler/belirteçler ("devam edelim/edeceğim/edilsin/
+/// ediliyor/edilecek/etmeyi istiyorum/etmeyi düşünüyorum/et/
+/// aynen/böyle/bu/aynı/kanka planla") ve olumsuz devam ("devam
+/// etmeyesin/etmeyeyim/etmeyesinler/etme/etmeyi istemiyorum"
+/// kilit değildir). Argo "devamke/devamkee/devamkeee" de devam
+/// sayılır.
+const DEVAM_ADVERB = "(?:boyle|bu sekilde|oldugu gibi|oldugu haliyle|eskisi gibi|hep|yine|aynen"
+  + "|ayni sekilde|aynisiyla|hic degismeden|degismeden|bu|ayni|mevcut|simdiki|normal|kanka)";
 const DEVAM_POSITIVE_KIP = "(?:et|edin|ediniz|etsin|etsinler|edelim|edeyim|edesin|edesiniz"
   + "|ediyor(?:um|uz|sun|sunuz|lar)?|edeceg(?:im|iz)|edeceks(?:in|iniz)|edecek(?:ler)?"
   + "|eder(?:im|iz|sin|siniz|ler)?|ett(?:im|ik|in|iniz|i|iler)"
   + "|edilsin|ediliyor|edilecek|edildi|edilir"
   + "|(?:etmeyi|etmek)\\s+(?:istiyorum|istiyoruz|isterim|isteriz|dusunuyorum|dusunuyoruz))";
-const DEVAM_NEGATIVE_ET = "(?:etme(?:yin|yiniz|sin|sinler|sene|yelim|yalim|yesin|yesiniz|yeyim|yeler|sen|sek|seniz)?(?![a-z])"
+const DEVAM_NEGATIVE_ET = "(?:etme(?:yin|yiniz|sin|sinler|sene|yelim|yalim|yesinler|yesin|yesiniz|yeyim|yeler|sen|sek|seniz)?(?![a-z])"
   + "|etm(?:iyorum|iyoruz|iyorsun|iyorsunuz|iyor|em|ez|eyece\\w*)"
   + "|edem\\w*|edilme\\w*"
   + "|(?:etmek|etmeyi)\\s+(?:istem\\w*|dusunm\\w*|yok\\b)"
@@ -363,23 +373,27 @@ function hasSemanticRecordLock(n) {
   // "planla böyle/bu şekilde/olduğu gibi/eskisi gibi/hep/yine
   // devam", kipli ters "devam edelim/edeceğim/edilsin/ediliyor/
   // edilecek/etmeyi istiyorum/etmeyi düşünüyorum/et/aynen/böyle
-  // planla" ve argo "planla devamke / devamke planla" da
-  // kilittir. Olumsuz devam kilit değildir: "planla devam
-  // etmek/etmeyi istemiyorum", "devam etme/etmeyeceğim/
-  // edemiyorum/edilmesin" ve olumsuz dilek "planla devam
-  // etmeyesin/etmeyeyim, planı değiştir" plan değişikliğine
+  // planla", belirteçli ters "devam edelim bu planla / devam
+  // bu/aynı planla", zarf eşanlamları "planla bu/mevcut/şimdiki/
+  // olduğu haliyle/aynısıyla/hiç değişmeden/aynı/normal devam"
+  // ve argo "planla devamkee / devamkeee planla / devam kanka
+  // planla / devamke kanka planla" da kilittir. Olumsuz devam
+  // kilit değildir: "planla devam etmek/etmeyi istemiyorum",
+  // "devam etme/etmeyeceğim/edemiyorum/edilmesin" ve olumsuz
+  // dilek "planla devam etmeyesin/etmeyeyim/etmeyesinler,
+  // planı değiştir" plan değişikliğine
   // açıktır, meşru istek uygulanır.
   const devamNegative = new RegExp(
-    `\\bplanla\\s+(?:${DEVAM_ADVERB}\\s+){0,3}devam(?:ke)?\\s+${DEVAM_NEGATIVE_ET}`,
+    `\\bplanla\\s+(?:${DEVAM_ADVERB}\\s+){0,3}devam(?:ke+)?\\s+${DEVAM_NEGATIVE_ET}`,
   ).test(n)
     || new RegExp(
-      `\\bdevam(?:ke)?\\s+${DEVAM_NEGATIVE_ET}\\s+(?:${DEVAM_ADVERB}\\s+)?planla\\b`,
+      `\\bdevam(?:ke+)?\\s+${DEVAM_NEGATIVE_ET}\\s+(?:${DEVAM_ADVERB}\\s+)?planla\\b`,
     ).test(n);
   const devamForward = new RegExp(
-    `\\bplanla\\s+(?:${DEVAM_ADVERB}\\s+){0,3}devam(?:ke)?\\b`,
+    `\\bplanla\\s+(?:${DEVAM_ADVERB}\\s+){0,3}devam(?:ke+)?\\b`,
   ).test(n);
   const devamReverse = new RegExp(
-    `\\bdevam(?:ke)?(?:\\s+(?:${DEVAM_ADVERB}|${DEVAM_POSITIVE_KIP})){0,3}\\s+planla\\b`,
+    `\\bdevam(?:ke+)?(?:\\s+(?:${DEVAM_ADVERB}|${DEVAM_POSITIVE_KIP})){0,3}\\s+planla\\b`,
   ).test(n);
   if (!devamNegative && (devamForward || devamReverse)) return true;
   // Ters olumsuz plan fiili de kilittir (nesne fiilden sonra):
@@ -505,7 +519,7 @@ function userMentionedFoodFromText(n, semanticLock) {
   const nonFoodNoun = /^(isaret|tik|uydum|plan|kayit|menu|ogun|gun|bugun|ekstra|eklenen|sey|hicbir)/;
   // Önceki cümlenin fiili / bağlaç: ekle'nin nesnesi değildir,
   // nesne fiilden sonra aranır ("bırak, ekle whey")
-  const clauseBoundary = /^(sakin|asla|sadece|yalnizca|ve|ama|birak\w*|dokun\w*|kalsin|dursun|temizle\w*|sil\w*|kaldir\w*|duzelt\w*|sifirla\w*|bozma\w*|elleme\w*|kurcala\w*|oyna\w*|karisma\w*|surme\w*|degistir\w*|guncelle\w*|yenile\w*|yapma\w*|etme\w*|planla|devam(?:ke)?)$/;
+  const clauseBoundary = /^(sakin|asla|sadece|yalnizca|ve|ama|birak\w*|dokun\w*|kalsin|dursun|temizle\w*|sil\w*|kaldir\w*|duzelt\w*|sifirla\w*|bozma\w*|elleme\w*|kurcala\w*|oyna\w*|karisma\w*|surme\w*|degistir\w*|guncelle\w*|yenile\w*|yapma\w*|etme\w*|planla|devam(?:ke+)?)$/;
   return verbOccurrences(n, ["ekle"]).some((o) => {
     const positive = /^(?:yin|yiniz|yiver(?:in)?|sene|sana)?$/.test(o.suffix)
       || (/^r$/.test(o.suffix) && /^(misin|misiniz)\b/.test(o.after))
@@ -782,9 +796,14 @@ function isNegativeOrNonRequestVerbForm(rest) {
 /// edilmesin", "planla oynanmasın/kurcalanmasın/uğraşılmasın".
 /// "Planla uğraşma/uğraşmayın" kilit, "planla devam ediyorum" /
 /// yalın "planla devam" / "devam planla" / "değiştirilmesin plan"
-/// / zarf aralıklı "planla böyle/hep/yine devam" / kipli ters
-/// "devam edelim/et/aynen/böyle planla" / "değişmesin plan/menü"
-/// / argo "planla devamke / devamke planla" semantik kilit,
+/// / zarf aralıklı "planla böyle/hep/yine/bu/mevcut/şimdiki/
+/// olduğu haliyle/aynısıyla/hiç değişmeden/aynı/normal devam" /
+/// kipli/belirteçli ters "devam edelim/et/aynen/böyle/bu/aynı
+/// planla" / "değişmesin plan/menü" / argo "planla devamkee /
+/// devamkeee planla / devam kanka planla / devamke kanka planla"
+/// semantik kilit; geçişsiz olumlu "plan değişsin / değişsin
+/// plan" ve "planla devam etmeyesinler, planı değiştir" meşru
+/// plan isteğidir,
 /// "planla aram iyi / planla uyumluyum" ise
 /// sadece durum bildirimidir: hiçbiri plan emri değildir,
 /// replaceMeals planı ezemez. Plan kelimesinin geçmesi yetmez,
@@ -809,29 +828,33 @@ export function isMealPlanChangeIntent(text) {
   // vasıta eki almış isim ("planla oynama/kurcalama/uğraşma/
   // oynanmasın/kurcalanmasın/uğraşılmasın/ilgili/birlikte/devam
   // ediyorum", zarf aralıklı "planla böyle/hep/yine devam",
-  // kipli ters "devam edelim/et/aynen/böyle planla", argo
-  // "planla devamke / devamke planla") ve durum bildirimi
+  // kipli/belirteçli ters "devam edelim/et/aynen/böyle/bu/aynı
+  // planla", argo "planla devamkee / devamkeee planla / devam
+  // kanka planla / devamke kanka planla") ve durum bildirimi
   // ("planla aram iyi", "planla uyumluyum/uyum içindeyim",
   // "planla iyiyim/mutluyum/
   // anlaşıyorum") ile çoğul isim ("planlar kalsın") emir değildir.
   for (const planla of n.matchAll(/\b(planla|planlar)\b/g)) {
     const afterPlanla = n.slice(planla.index + planla[0].length).trim();
     const nextWord = afterPlanla.split(" ")[0] || "";
-    // "devam planla" / kipli ters "devam edelim/et/aynen/böyle
-    // planla" / "devamke planla" vasıta eki almış isimdir, plan
+    // "devam planla" / kipli/belirteçli ters "devam edelim/et/
+    // aynen/böyle/bu/aynı planla" / "devamkeee/devam kanka
+    // planla" vasıta eki almış isimdir, plan
     // emri değildir (semantik kilit yukarıda da yakalar; burada
     // da açıkça ayrılır). Arada sadece zarf/kip olmalı: "devam
     // et, bugünü planla" meşru emirdir, ayrılmaz.
     const beforePlanla = n.slice(0, planla.index).trim();
     if (new RegExp(
-      `\\bdevam(?:ke)?(?:\\s+(?:${DEVAM_ADVERB}|${DEVAM_POSITIVE_KIP})){0,3}$`,
+      `\\bdevam(?:ke+)?(?:\\s+(?:${DEVAM_ADVERB}|${DEVAM_POSITIVE_KIP})){0,3}$`,
     ).test(beforePlanla)) continue;
-    // Zarf aralıklı "planla böyle/bu şekilde/olduğu gibi/eskisi
-    // gibi/hep/yine devam" ve "planla devamke" de emir değildir;
+    // Zarf aralıklı "planla böyle/bu şekilde/olduğu gibi/olduğu
+    // haliyle/eskisi gibi/hep/yine/bu/mevcut/şimdiki/aynısıyla/
+    // hiç değişmeden/aynı/normal devam" ve "planla devamkee" de
+    // emir değildir;
     // yalın zarf ("böyle planla") meşru emir olarak kalır.
-    if (new RegExp(`^(?:${DEVAM_ADVERB}\\s+){0,3}devam(?:ke)?\\b`)
+    if (new RegExp(`^(?:${DEVAM_ADVERB}\\s+){0,3}devam(?:ke+)?\\b`)
       .test(afterPlanla)) continue;
-    if (/^(oyna\w*|kurcala\w*|dokun\w*|elle\w*|bozma\w*|karis\w*|ugras\w*|aram\w*|uyum\w*|iyiyim|mutluyum|anlas\w*|ilgili|alakali|hakkinda|birlikte|devam|devamke|kalsin|dursun|degismesin)$/
+    if (/^(oyna\w*|kurcala\w*|dokun\w*|elle\w*|bozma\w*|karis\w*|ugras\w*|aram\w*|uyum\w*|iyiyim|mutluyum|anlas\w*|ilgili|alakali|hakkinda|birlikte|devam(?:ke+)?|kalsin|dursun|degismesin)$/
       .test(nextWord)) continue;
     if (!warned(planla, planla[1]) && !warnedAfter(planla)) return true;
   }
@@ -851,6 +874,18 @@ export function isMealPlanChangeIntent(text) {
       && o.after.split(" ").filter(Boolean).slice(0, 3)
         .some((w) => /^(plan|ogun|menu|diyet)/.test(w)));
   if (invertedChange) return true;
+  // Geçişsiz olumlu dilek de plan isteğidir: "plan değişsin",
+  // "öğün planı değişsin", ters "değişsin plan / değişsin bu plan".
+  // Olumsuz "plan değişmesin / değişmesin plan" semantik kilittir
+  // (yukarıda elendi); "plan değişsin istemiyorum" istek değildir.
+  const degissinRe = /\b(plan|ogun|menu|diyet)\w*(?:\s+(?!(?:yedim|ictim|yiyorum|iciyorum|temizle|sil|kaldir)\w*\b)\w+){0,2}?\s+degissin(?:ler)?\b(?!\s+(?:istemiyorum|istemiyoruz|istemem|demiyorum)\b)/g;
+  for (const match of n.matchAll(degissinRe)) {
+    if (!warned(match, "degissin")) return true;
+  }
+  const invertedDegissinRe = /\bdegissin(?:ler)?(?:\s+(?!(?:yedim|ictim|yiyorum|iciyorum|temizle|sil|kaldir)\w*\b)\w+){0,2}?\s+(plan|ogun|menu|diyet)\w*\b/g;
+  for (const match of n.matchAll(invertedDegissinRe)) {
+    if (!warned(match, "degissin")) return true;
+  }
   // "öğün planını düzelt" / "planı hemen düzelt": düzelt sadece
   // nesneye bitişik ya da zarf aralığıyla plan değişikliğidir
   // ("plan kaydını düzelt" kayıt düzeltmesidir, plan değişmez).
@@ -1136,9 +1171,12 @@ function isMainMealFood(raw, slot) {
 ///   "planla devam ediyorum", zarf aralıklı "planla böyle/bu
 ///   şekilde/olduğu gibi/eskisi gibi/hep/yine devam", kipli ters
 ///   "devam edelim/edeceğim/edilsin/ediliyor/edilecek/etmeyi
-///   istiyorum/etmeyi düşünüyorum/et/aynen/böyle planla", ters
-///   geçişsiz olumsuz "değişmesin plan/menü", argo "planla
-///   devamke / devamke planla", "kayıtlara el sürme/karışma",
+///   istiyorum/etmeyi düşünüyorum/et/aynen/böyle/bu/aynı planla",
+///   zarf eşanlamları "planla bu/mevcut/şimdiki/olduğu haliyle/
+///   aynısıyla/hiç değişmeden/aynı/normal devam", ters geçişsiz
+///   olumsuz "değişmesin plan/menü", argo "planla devamkee /
+///   devamkeee planla / devam kanka planla / devamke kanka
+///   planla", "kayıtlara el sürme/karışma",
 ///   "böyle/aynı kalsın", nesnesiz "dokunma/bozma/kalsın", "planı
 ///   bozma", "plan değişikliği olmasın", "hiçbir şeyi değiştirme",
 ///   "uydum işaretini ekleme/işareti koyma" + whey içtimde model
