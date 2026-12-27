@@ -72,6 +72,8 @@ export function planIndexForSlot(mealsList, slot) {
 const NEGATION_WORDS = new Set([
   "yapmadim", "yemedim", "icmedim", "atladim", "kacirdim",
   "yemiyorum", "yapmiyorum", "icmiyorum", "yok", "yoktu", "degil",
+  // "kahvaltıya uydum demedim": öğün olumlu sayılmaz
+  "demedim", "demiyorum",
 ]);
 
 /// Kullanıcı mesajında OLUMLU geçen öğün slotları (sırayla, tekil).
@@ -237,26 +239,62 @@ function isNegativeImperativeOccurrence(occ) {
 /// "plan/kayıtlar kalsın", "günü olduğu gibi bırak", "planı bozma",
 /// "plan değişikliği olmasın", "hiçbir şeyi değiştirme" + whey
 /// içtimde model reset/clear/replace gönderse bile kayıtlar korunur,
-/// sadece söylenen yemek eklenir. Olumlu karşılıkları kilit değildir:
-/// "plana dokun, değiştir", "planı boz, yeni plan yaz",
+/// sadece söylenen yemek eklenir. Eşanlamlar da kilitler:
+/// "kayıtları/planı/ekstraları bırak", "plana elleme", "planı
+/// kurcalama", "kayıtlarla oynama", "böyle/aynı kalsın", nesnesiz
+/// "dokunma/bozma/kalsın, whey içtim", "uydum işaretini ekleme /
+/// işareti koyma" ve "uydum demedim". Olumlu karşılıkları kilit
+/// değildir: "plana dokun, değiştir", "planı boz, yeni plan yaz",
 /// "plan değişikliği olsun", "gece lor kalsın" (yemek adı, kayıt
-/// öznesi yok).
+/// öznesi yok), "moralimi bozma" / "bana dokunma" (nesne kayıt
+/// değildir, nesnesiz de değildir).
 function hasSemanticRecordLock(n) {
   const recordObject = /^(ekstra|eklenen|plan|kayit|gun|bugun|tik|uydum|isaret|menu|ogun|her|hicbir)/;
-  // Nesne + dokunma/bozma (nesne fiile yakın olmalı)
-  const touchOrSpoil = verbOccurrences(n, ["dokun", "boz"]).some((o) => (
-    isNegativeImperativeOccurrence(o)
-    && o.before.slice(-4).some((w) => recordObject.test(w))
-  ));
+  const words = n.split(" ").filter(Boolean);
+  // Fiil cümle başında ya da yemek söyleminden hemen sonraysa
+  // nesnesizdir: "dokunma, whey içtim", "whey ekle dokunma",
+  // "kalsın, whey içtim". Nesne araya girdiyse ("moralimi bozma",
+  // "gece lor kalsın") nesnesiz sayılmaz.
+  const bareBefore = (i) => i === 0
+    || /^(sakin|asla|lutfen|sadece|yalnizca|ve|ama|ekle|ekleyin|yedim|ictim)$/
+      .test(words[i - 1] || "");
+  // Nesne + dokunma/bozma ve eşanlamları elleme/kurcalama/oynama
+  // (nesne fiile yakın olmalı); nesnesiz dokunma/bozma da kilitler
+  const touchOrSpoil = verbOccurrences(n, ["dokun", "boz", "elle", "kurcala", "oyna"])
+    .some((o) => isNegativeImperativeOccurrence(o)
+      && (o.before.slice(-4).some((w) => recordObject.test(w)) || bareBefore(o.index)));
   if (touchOrSpoil) return true;
+  // Kayıt nesnesi + bırak: "kayıtları/planı/ekstraları bırak",
+  // "bırak planı". "Bırakma" (olumsuz) kilit değildir.
+  const leaveAlone = verbOccurrences(n, ["birak"]).some((o) => (
+    /^(?:in|iniz|iver(?:in)?|sin(?:lar)?|alim|elim|sana|sene)?$/.test(o.suffix)
+    && (o.before.slice(-4).some((w) => recordObject.test(w))
+      || o.after.split(" ").filter(Boolean).slice(0, 3)
+        .some((w) => recordObject.test(w)))
+  ));
+  if (leaveAlone) return true;
+  // İşaret eklemeyi yasaklamak da kilittir: "uydum işaretini
+  // ekleme", "işareti koyma/koymayın/koymasınlar", "sakın işareti
+  // koy". Model bu mesajda kayıt silerse/değiştirirse korunur.
+  const markAddBan = verbOccurrences(n, ["ekle", "koy", "yaz", "isaretle"])
+    .some((o) => isNegativeImperativeOccurrence(o)
+      && o.before.slice(-3).some((w) => /^(isaret|tik|uydum)/.test(w)));
+  if (markAddBan) return true;
+  // "Uydum demedim/demiyorum": uyum bildirimi reddi, kayıt kilidi
+  if (userDeniedUydumFromText(n)) return true;
   // Hiçbir + olumsuz değiştirme/yıkıcı fiil: "hiçbir şeyi değiştirme",
   // "hiçbir kaydı silme", "hiçbir şeye dokunma" (yukarısı da yakalar)
   const nothingVerb = verbOccurrences(n, [
     "degistir", "guncelle", "yenile", "duzenle", "ayarla",
     "temizle", "sil", "kaldir", "duzelt", "sifirla", "dokun", "boz",
+    "elle", "kurcala", "oyna",
   ]).some((o) => isNegativeVerbOccurrence(o)
     && o.before.slice(-5).some((w) => w === "hicbir"));
   if (nothingVerb) return true;
+  // Böyle/aynı kalsın-dursun ve nesnesiz kalsın/dursun:
+  // "böyle kalsın", "aynı şekilde kalsın", "kalsın, whey içtim"
+  if (/\b(boyle|ayni)(?:\s+sekilde)?\s+(kalsin|dursun)(lar)?\b/.test(n)) return true;
+  if (words.some((w, i) => /^(kalsin|dursun)(lar)?$/.test(w) && bareBefore(i))) return true;
   // Kayıt öznesi + kalsın/dursun: "plan kalsın", "kayıtlar olduğu
   // gibi kalsın", "ekstralar aynen kalsın", "uydum işareti kalsın",
   // "her şey kalsın". Yemek adı özne ise ("gece lor kalsın") kilit yok.
@@ -266,10 +304,10 @@ function hasSemanticRecordLock(n) {
   if (/\b(oldugu gibi|aynen)\s+(birak(?:in|iniz|iver|sin)?|kalsin|dursun)\b/.test(n)) return true;
   // Plan değişikliği olmasın / değişiklik olmasın
   // ("değişiklik olsun" meşru plan isteğidir, kilit değildir)
-  if (/\bdegisikli[kg]\w*\s+olmasin\b/.test(n)) return true;
+  if (/\bdegisikli[kg]\w*\s+olmasin(?:lar)?\b/.test(n)) return true;
   // Kayıt öznesi değişmesin: "plan değişmesin", "kayıtlar değişmesin",
   // "hiçbir şey değişmesin"
-  if (/\b(plan|kayit|ekstra|eklenen|gun|bugun|tik|uydum|isaret|menu|ogun|her sey|hicbir sey)\w*(?:\s+\w+){0,2}?\s+degismesin\b/.test(n)) return true;
+  if (/\b(plan|kayit|ekstra|eklenen|gun|bugun|tik|uydum|isaret|menu|ogun|her sey|hicbir sey)\w*(?:\s+\w+){0,2}?\s+degismesin(?:ler)?\b/.test(n)) return true;
   return false;
 }
 
@@ -278,9 +316,11 @@ function hasSemanticRecordLock(n) {
 /// dokunma", "uydum işareti kalsın", "uydum demedim", "uydum mu"
 /// sayılmaz; model bu mesajda kahvaltı Uydum'u eklerse toplam şişer
 /// (3340 yerine 3504). "Kahvaltıya/akşam KYK'ya uydum" ve "uydum
-/// işaretini ekle/koy" gerçek bildirim/istektir. Aynı mesajda ikinci
-/// gerçek bildirim varsa ("uydum işaretini kaldırma, kahvaltıya
-/// uydum") o sayılır.
+/// işaretini ekle/koy" gerçek bildirim/istektir; ekle/koy işarete
+/// bitişik olmalı (arada sadece zarf): "uydum işaretini kaldırma,
+/// whey ekle"de ekle whey'edir, işaret ekleme isteği değildir.
+/// Aynı mesajda ikinci gerçek bildirim varsa ("uydum işaretini
+/// kaldırma, kahvaltıya uydum") o sayılır.
 function userSaidUydumFromText(n) {
   const words = n.split(" ").filter(Boolean);
   for (let i = 0; i < words.length; i += 1) {
@@ -288,7 +328,11 @@ function userSaidUydumFromText(n) {
     const next = words[i + 1] || "";
     if (/^isaret/.test(next)) {
       const following = words.slice(i + 2, i + 5);
-      if (following.some((w) => /^(ekle|ekleyin|koy|koyun|yaz|yazin|isaretle|isaretleyin)$/.test(w))) return true;
+      let j = 0;
+      while (j < following.length
+        && /^(hemen|simdi|lutfen|bir|zahmet|de|da)$/.test(following[j])) j += 1;
+      if (/^(ekle|ekleyin|koy|koyun|yaz|yazin|isaretle|isaretleyin)$/
+        .test(following[j] || "")) return true;
       continue;
     }
     if (/^(mi|mu|demedim|demiyorum|demem|degil|yok)$/.test(next)) continue;
@@ -297,12 +341,53 @@ function userSaidUydumFromText(n) {
   return false;
 }
 
+/// Kullanıcı uyum bildirimini açıkça reddetti mi? "uydum demedim",
+/// "kahvaltıya uydum demedim/demiyorum/demem": model bu mesajda
+/// Uydum eklerse uydurmadır, eklenmez (3340, 3504 değil).
+function userDeniedUydumFromText(n) {
+  return /\buydum\s+(?:demedim|demiyorum|demem)\b/.test(n);
+}
+
 /// Mesaj Uydum işaretinin kendisinden mi söz ediyor? ("uydum
 /// işaretini kaldır/kaldırma/silme/dokunma/kalsın") Gerçek uyum
 /// bildirimi yoksa modelin eklediği Uydum uydurmadır.
 function mentionsUydumMark(n) {
   const words = n.split(" ").filter(Boolean);
   return words.some((w, i) => w === "uydum" && /^isaret/.test(words[i + 1] || ""));
+}
+
+/// Kullanıcı yemek söyledi mi? "yedim/içtim" kadar "whey ekle" de
+/// yemek ekleme söylemidir (içtim'siz de kilit altında whey
+/// eklenir, 3340; 3220 değil). Ama "işareti/tiki ekle" yemek
+/// değildir, işaret eklemedir: kilit altında modelin uydurduğu
+/// yemek bu söylemle meşrulaşmaz. Olumsuz ekleme de sayılmaz:
+/// "whey ekleme", "işareti ekleme". "Plan/kayıtlar kalsın" yemek
+/// söylemi değildir (semantik kilit), "gece lor kalsın" öyledir.
+function userMentionedFoodFromText(n, semanticLock) {
+  if (/\b(yedim|yemis|ictim|icmis|yiyorum|iciyorum|tukettim)/.test(n)) return true;
+  if (/\bkalsin\b/.test(n) && !semanticLock) return true;
+  const words = n.split(" ").filter(Boolean);
+  const skip = /^(hemen|simdi|lutfen|bir|zahmet|de|da|i|artik)$/;
+  const nonFood = /^(isaret|tik|uydum|plan|kayit|menu|ogun|gun|bugun|ekstra|eklenen|temizle|sil|kaldir|duzelt|sifirla|dokun|bozma|elleme|kurcalama|oynama|kalsin|dursun|birak|degistir|guncelle|yenile)/;
+  return verbOccurrences(n, ["ekle"]).some((o) => {
+    const positive = /^(?:yin|yiniz|yiver(?:in)?|sene|sana)?$/.test(o.suffix)
+      || (/^r$/.test(o.suffix) && /^(misin|misiniz)\b/.test(o.after))
+      || (/^yebilir(?:sin|siniz)?$/.test(o.suffix)
+        && /^(misin|misiniz)\b/.test(o.after))
+      || (/^meni$/.test(o.suffix) && /^istiyorum\b/.test(o.after));
+    if (!positive) return false;
+    // Nesne fiilden önce: "whey ekle", "whey hemen/de ekle"
+    let j = o.index - 1;
+    while (j >= 0 && skip.test(words[j])) j -= 1;
+    if (j >= 0 && !nonFood.test(words[j])
+      && !/^(sakin|asla|sadece|yalnizca|ve|ama)$/.test(words[j])) return true;
+    // Nesne fiilden sonra, sadece fiilden önce nesne yoksa:
+    // "ekle whey" evet, "işareti ekle whey" hayır (ekle işaretedir)
+    const afterWord = o.after.split(" ").filter(Boolean)[0] || "";
+    return (j < 0 || /^(sakin|asla|sadece|yalnizca|ve|ama)$/.test(words[j] || ""))
+      && !!afterWord && !nonFood.test(afterWord)
+      && !/^(sakin|asla|lutfen|hemen|simdi)$/.test(afterWord);
+  });
 }
 
 /// Kullanıcı düzeltme/sıfırlama mı istiyor? ("düzelt", "sıfırla",
@@ -358,7 +443,10 @@ export function isExtrasOnlyIntent(text) {
   // isim tamlaması + zarflar ("yemek kayıtlarının hepsini hemen şimdi
   // bir zahmet") araya girebilir. Araya tik/Uydum/gün girerse kapsam
   // ekstralarla sınırlı değildir ("ekstralar ve tikleri temizle").
-  const extrasVerbRe = /\b(ekstra|eklenen)\w*((?:\s+(?!(?:tik|uydum|gun|bugun)\w*\b)\w+){0,10}?)\s+(temizle|sil|kaldir)(\w*(?:\s+\w+){0,3})?/g;
+  // Fiil sonrası devam ikinci "sadece ekstraları temizle" ifadesini
+  // yutamaz: "ekstraları temizlemesinler, sadece ekstraları temizle"de
+  // açık olumlu kapsam kazanır, işlem ekstralarla sınırlıdır (2150).
+  const extrasVerbRe = /\b(ekstra|eklenen)\w*((?:\s+(?!(?:tik|uydum|gun|bugun)\w*\b)\w+){0,10}?)\s+(temizle|sil|kaldir)(\w*(?:\s+(?!(?:ekstra|eklenen|sadece|yalnizca)\w*\b)\w+){0,3})?/g;
   let hasPositiveExtrasVerb = false;
   let hasNegativeExtrasVerb = false;
   for (const match of n.matchAll(extrasVerbRe)) {
@@ -421,8 +509,10 @@ export function isExtrasOnlyIntent(text) {
 /// değiştirmene/değiştirmenize gerek yok, değiştirmek yok,
 /// değiştirmeyiver, olumsuz dilek değiştirmeyesin(iz)/
 /// yenilemeyesin/güncellemeyesin/değiştirmeyeyim/
-/// sıfırlamayasın/temizlemeyesin/revize etmeyesin ve olumsuz
-/// zarf-fiil değiştirmeyerek/değiştirmeyeli de olumsuzdur.
+/// sıfırlamayasın/temizlemeyesin/revize etmeyesin, olumsuz
+/// zarf-fiil değiştirmeyerek/değiştirmeyeli ve olumsuz emir
+/// 3. çoğul değiştirmesinler/temizlemesinler/sıfırlamasınlar/
+/// düzeltmesinler de olumsuzdur.
 /// "planı değiştirelim mi" danışma değildir, birlikte yapma
 /// önerisidir, istek sayılır.
 function isNegativeOrNonRequestVerbForm(rest) {
@@ -451,10 +541,12 @@ function isNegativeOrNonRequestVerbForm(rest) {
   // -meden/-maksızın: güncellemeden, değiştirmeden, ayarlamaksızın
   if (/^m[ea](?:d[ea]n|ks[iu]z[iu]n)/.test(suffix)) return true;
   // Olumsuz emir: değiştirme, yenileme, değiştirmeyin(iz),
-  // değiştirmesin, değiştirmeyelim, ayarlamayın, ayarlamasın
+  // değiştirmesin, değiştirmeyelim, ayarlamayın, ayarlamasın,
+  // 3. çoğul değiştirmesinler/temizlemesinler/sıfırlamasınlar/
+  // düzeltmesinler/ayarlamasınlar
   if (/^m[ea]$/.test(suffix)) return true;
   if (/^m[ea]y(?:in|iniz|elim|alim)$/.test(suffix)) return true;
-  if (/^m[ea]s(?:in|iniz)$/.test(suffix)) return true;
+  if (/^m[ea]s[iu]n(?:[iu]z|l[ea]r)?$/.test(suffix)) return true;
   // Olumsuz emir + sene/sana: değiştirmesene, yenilemesene,
   // güncellemesene, ayarlamasana, temizlemesene, silmesene
   if (/^m[ea]s[ea]n[ea]$/.test(suffix)) return true;
@@ -797,16 +889,28 @@ function isMainMealFood(raw, slot) {
 ///   bile mevcut kayıtlar korunur, sadece söylenen yemek eklenir
 ///   (liste yemekleri ekleme sayılır). Açık olumlu kapsam kazanır:
 ///   "bugünü sıfırlama sakın, sadece ekstraları temizle"de sadece
-///   ekstralar temizlenir. Olumsuz dilek/zarf-fiil de kilitler:
-///   "ekstraları temizlemeyesin, whey içtim", "bugünü
-///   sıfırlamayasın, whey içtim". Semantik kilit de öyle:
-///   "ekstralara/plana/kayıtlara dokunma", "plan/kayıtlar kalsın",
-///   "günü olduğu gibi bırak", "planı bozma", "plan değişikliği
-///   olmasın", "hiçbir şeyi değiştirme" + whey içtimde model
-///   reset/clear/replace gönderse bile kayıtlar korunur.
-/// - "Uydum işaretini kaldırma/silme, whey içtim" uyum bildirimi
-///   değildir; model kahvaltı Uydum'u eklerse yok sayılır (toplam
-///   şişmez). Gerçek "kahvaltıya uydum" bildirimi meşrudur.
+///   ekstralar temizlenir. Olumsuz dilek/zarf-fiil ve olumsuz emir
+///   3. çoğul da kilitler: "ekstraları temizlemeyesin/temizlemesinler,
+///   whey içtim", "bugünü sıfırlamayasın/sıfırlamasınlar, whey
+///   içtim", "planı değiştirmesinler", "kayıtları düzeltmesinler".
+///   Semantik kilit de öyle: "ekstralara/plana/kayıtlara dokunma",
+///   "plan/kayıtlar/tikler/işaretler kalsın", "günü olduğu gibi
+///   bırak", "kayıtları/planı/ekstraları bırak", "plana elleme",
+///   "planı kurcalama", "kayıtlarla oynama", "böyle/aynı kalsın",
+///   nesnesiz "dokunma/bozma/kalsın", "planı bozma", "plan
+///   değişikliği olmasın", "hiçbir şeyi değiştirme", "uydum
+///   işaretini ekleme/işareti koyma" + whey içtimde model
+///   reset/clear/replace gönderse bile kayıtlar korunur. Kilit
+///   altında içtim'siz "whey ekle" de yemek eklemedir, eklenir
+///   (3340); "işareti ekle" yemek değildir. "Tikler/işaretler
+///   kalsın" tik isteği değildir, markMeal:"all" sapması tik
+///   ekleyemez (3905 değil).
+/// - "Uydum işaretini kaldırma/silme, whey içtim" ve "uydum
+///   demedim / kahvaltıya uydum demedim, whey içtim" uyum
+///   bildirimi değildir; model kahvaltı Uydum'u eklerse yok
+///   sayılır (toplam şişmez, 3340). "Uydum işaretini kaldırma,
+///   whey ekle"de ekle whey'edir, işaret ekleme isteği değildir.
+///   Gerçek "kahvaltıya uydum" bildirimi meşrudur.
 /// - Aynı öğün yemek + tik/Uydum ile iki kez sayılmaz; KYK ana öğünü
 ///   hem yemek hem Uydum olarak geldiyse biri kazanır. Menüsüz öğünde
 ///   Uydum 0 kcal sayacağı için yemek varken Uydum uygulanmaz, yemek
@@ -833,16 +937,19 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
     && !/toplam.*olmal|sadece|yalnizca|yanlis|sifirla/.test(n);
   const allText = /hepsi|hepsini|tumu|tum ogun|butun ogun|tamamini|tamamen|iki ogun|her iki|ikisinde/.test(n);
   // Semantik kilit: "plana/kayıtlara dokunma", "plan/kayıtlar
-  // kalsın", "günü olduğu gibi bırak", "planı bozma", "plan
-  // değişikliği olmasın", "hiçbir şeyi değiştirme" de kayıtları
+  // kalsın", "günü olduğu gibi bırak", "kayıtları bırak", "plana
+  // elleme", "planı kurcalama", "kayıtlarla oynama", "böyle/aynı
+  // kalsın", nesnesiz dokunma/bozma/kalsın, "planı bozma", "plan
+  // değişikliği olmasın", "hiçbir şeyi değiştirme", "uydum
+  // işaretini ekleme/işareti koyma", "uydum demedim" de kayıtları
   // kilitler; model reset/clear/replace gönderse bile korunur.
   const semanticLock = hasSemanticRecordLock(n);
   // Saf sıfırlama: yemek/öğün söylenmeden sadece silme isteği.
   // Yemek söylendiyse ("sıfırla, akşam lor yedim" / "bir de whey içtim" /
-  // "sadece lor kalsın") düzeltmedir, saf sıfırlama değildir.
-  // "Plan/kayıtlar kalsın" yemek söylemi değildir, kilit söylemidir.
-  const userMentionedFood = /\b(yedim|yemis|ictim|icmis|yiyorum|iciyorum|tukettim)/.test(n)
-    || (/\bkalsin\b/.test(n) && !semanticLock);
+  // "sadece lor kalsın" / içtim'siz "whey ekle") düzeltmedir, saf
+  // sıfırlama değildir. "Plan/kayıtlar kalsın" ve "işareti ekle"
+  // yemek söylemi değildir, kilit/işaret söylemidir.
+  const userMentionedFood = userMentionedFoodFromText(n, semanticLock);
   // Olumsuz temizleme/sıfırlama kilidi: olumsuz fiil kapsamındaki
   // kayıtlar model aksiyonuyla silinemez. Açık olumlu sıfırlama/
   // düzeltme fiili ya da olumlu extrasOnly kapsamı kilidi o kapsamda
@@ -994,7 +1101,7 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
   if (uydumRequested.length) {
     if (extrasOnly) {
       uydumLogs.push("Uydum işareti atlandı (sadece ekstralar temizleniyor, tikler ve Uydum duruyor)");
-    } else if (uydumMarkMentioned && !userSaidUydum) {
+    } else if ((uydumMarkMentioned || userDeniedUydumFromText(n)) && !userSaidUydum) {
       uydumLogs.push("Uydum işareti atlandı (uydum işaretinden söz ettin, uyum bildirimi yapmadın, kayıtlar korundu)");
     } else if (protectedNoChange && !userSaidUydum) {
       uydumLogs.push("Uydum işareti atlandı (temizleme/sıfırlama istemedin, kayıtlar korundu)");
@@ -1252,8 +1359,14 @@ export function applyDayFoodActions({ dailyLog, complianceDay, act, mealsList, u
   // Kilit altında tik ancak kullanıcı açıkça tik/plan öğünü
   // söylediyse atılır: "plan kalsın, whey içtim"de plan kelimesi
   // geçmesi modelin uydurma tikini meşru yapmaz; "akşam planı
-  // yedim işaretle" meşrudur (açık öğün modeli ezer).
-  const userRequestedTick = /\b(isaretle(?!me)\w*|tikle(?!me)\w*)\b/.test(n)
+  // yedim işaretle" meşrudur (açık öğün modeli ezer). Çoğul isim
+  // fiil değildir: "tikler/işaretler kalsın/dursun", "tiklere/
+  // işaretlere dokunma" tik isteği sayılmaz (markMeal:"all"
+  // sapması 3905 yapamaz, 3340 kalır); "işaretler misin" fiildir.
+  const userRequestedTick = /\b(?:isaretle|tikle)(?:yin|yiniz|yiver(?:in)?|sin|sene|sana)?\b/.test(n)
+    || /\b(?:isaretler|tikler)\s+(?:misin|misiniz)\b/.test(n)
+    || /\b(?:isaretle|tikle)yebilir(?:sin|siniz)?\s+(?:misin|misiniz)\b/.test(n)
+    || /\b(?:isaretlemeni|tiklemeni)\s+istiyorum\b/.test(n)
     || (explicitSlots.length > 0 && /\b(plan|ogun)/.test(n)
       && /\b(yedim|yemis|tamamladim|bitirdim)\b/.test(n));
   if (markValues.length) {

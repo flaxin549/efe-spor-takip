@@ -1670,4 +1670,264 @@ ok("tur8 uydum işaretini kaldır (olumlu): akşam gider, kahvaltı uydurulamaz,
   assert.equal(totalKcal(r), 2320);
 });
 
+// ============================================================
+// v4.6 tur 9: içtim'siz "whey ekle" yemek eklemedir, çoğul isim
+// tik isteği değildir, olumsuz emir 3. çoğul (-mesinler/
+// -masınlar), semantik eşanlam kilidi, "uydum demedim" ve
+// "işaretini ekleme/işareti koyma" kilidi.
+// Baz yine 3220; whey ile 3340, extrasOnly sonrası 2150 olmalı.
+// ============================================================
+
+// --- 1) "Whey ekle" (içtim'siz) yemek eklemedir, işaret ekleme değil ---
+const tur9WheyEkleTexts = [
+  "uydum işaretini kaldırma, whey ekle",
+  "plan kalsın, whey ekle",
+  "ekstraları temizleme, whey ekle",
+  "plana dokunma, whey ekle",
+  "kayıtlar kalsın, whey ekle",
+  "kayıtları bırak, whey ekle",
+  "dokunma, whey ekle",
+];
+ok("tur9 kilit altında içtim'siz whey ekle: her sapmada 3340 (3220/3384 değil)", () => {
+  tur9WheyEkleTexts.forEach((text) => {
+    tur7SapmaActs.forEach((act) => {
+      const r = tur5Run(act, text, tur7Log());
+      if (act.replaceMeals) assert.equal(r.planResult.applied, false, text);
+      tur7Expect3340(r, text);
+    });
+  });
+  // "Uydum işaretini kaldırma, whey ekle"de ekle whey'edir:
+  // kahvaltı Uydum'u eklenemez, whey eklenir
+  const r = tur5Run(
+    { setKykMark: { breakfast: "uydum" }, addFoods: [WHEY] },
+    "uydum işaretini kaldırma, whey ekle", tur7Log(),
+  );
+  tur7Expect3340(r, "uydum işaretini kaldırma, whey ekle");
+  assert.ok(r.logs.some((l) => l.includes("uyum bildirimi yapmadın")));
+});
+ok("tur9 işareti ekle yemek söylemi değildir: uydurma whey eklenmez", () => {
+  const r = tur5Run(
+    { addFoods: [WHEY] }, "plan kalsın, uydum işaretini ekle", tur7Log(),
+  );
+  assert.deepEqual(r.dailyLog.checkedMeals, [0, 1]);
+  assert.equal(r.dailyLog.extraFoods.length, 2); // whey yok
+  assert.equal(totalKcal(r), 3220);
+  tur4Expect2150(tur5Run(
+    { clearExtraFoods: true, addFoods: [WHEY] },
+    "sadece ekstraları temizle, işareti ekle", tur7Log(),
+  ));
+});
+ok("tur9 whey ekle meşru yolları bozmaz: extrasOnly 2270, sıfırla 120", () => {
+  const r = tur5Run(
+    { clearExtraFoods: true, addFoods: [WHEY] },
+    "sadece ekstraları temizle, whey ekle", tur7Log(),
+  );
+  assert.deepEqual(r.dailyLog.checkedMeals, [0, 1]);
+  assert.deepEqual(r.complianceDay, { dinner: "uydum" });
+  assert.equal(r.dailyLog.extraFoods.length, 1);
+  assert.equal(totalKcal(r), 2270);
+  const r2 = tur5Run(
+    { resetDay: true, addFoods: [WHEY] }, "bugünü sıfırla, whey ekle", tur7Log(),
+  );
+  assert.deepEqual(r2.dailyLog.checkedMeals, []);
+  assert.deepEqual(r2.complianceDay, {});
+  assert.equal(r2.dailyLog.extraFoods.length, 1);
+  assert.equal(totalKcal(r2), 120);
+});
+
+// --- 2) Tikler/işaretler kalsın-dursun, tiklere/işaretlere dokunma ---
+const tur9TickNounTexts = [
+  "tikler kalsın, whey içtim ekle",
+  "işaretler kalsın, whey içtim ekle",
+  "tikler dursun, whey içtim ekle",
+  "işaretler dursun, whey içtim ekle",
+  "tiklere dokunma, whey içtim ekle",
+  "işaretlere dokunma, whey içtim ekle",
+];
+ok("tur9 tikler/işaretler + markMeal all sapması: 3340 (3905 değil)", () => {
+  tur9TickNounTexts.forEach((text) => {
+    tur7SapmaActs.forEach((act) => {
+      const r = tur5Run(act, text, tur7Log());
+      if (act.replaceMeals) assert.equal(r.planResult.applied, false, text);
+      tur7Expect3340(r, text);
+    });
+    const r = tur5Run({ markMeal: "all", addFoods: [WHEY] }, text, tur7Log());
+    assert.deepEqual(r.dailyLog.checkedMeals, [0, 1], text);
+    assert.equal(totalKcal(r), 3340, text);
+  });
+});
+ok("tur9 gerçek tik isteği fiildir: işaretle/işaretler misin meşru", () => {
+  const r = tur5Run(
+    { markMeal: "all" }, "plan kalsın, akşam planı yedim işaretle",
+    { ...tur7Log(), extraFoods: [] }, {},
+  );
+  assert.deepEqual(r.dailyLog.checkedMeals, [0, 1, 3]);
+  const r2 = tur5Run(
+    { markMeal: "all", addFoods: [WHEY] },
+    "plan kalsın, işaretler misin, whey içtim ekle", tur7Log(),
+  );
+  assert.deepEqual(r2.dailyLog.checkedMeals, [0, 1, 2]);
+  assert.equal(totalKcal(r2), 3905);
+});
+
+// --- 3) Olumsuz emir 3. çoğul: -mesinler / -masınlar ---
+const tur9MesinlerTexts = [
+  "planı değiştirmesinler, whey içtim ekle",
+  "ekstraları temizlemesinler, whey içtim ekle",
+  "bugünü sıfırlamasınlar, whey içtim ekle",
+  "kayıtları düzeltmesinler, whey içtim ekle",
+];
+ok("tur9 -mesinler/-masınlar niyeti algısı", () => {
+  tur9MesinlerTexts.forEach((t) => {
+    assert.equal(isMealPlanChangeIntent(t), false, t);
+    assert.equal(isCorrectionIntent(t), false, t);
+    assert.equal(isExtrasOnlyIntent(t), false, t);
+  });
+  assert.equal(isMealPlanChangeIntent("planı değiştir"), true);
+  assert.equal(isCorrectionIntent("bugünü sıfırla"), true);
+  assert.equal(isExtrasOnlyIntent("sadece ekstraları temizle"), true);
+});
+ok("tur9 -mesinler/-masınlar + whey: her sapmada 3340, kayıtlar korunur", () => {
+  tur9MesinlerTexts.forEach((text) => {
+    tur7SapmaActs.forEach((act) => {
+      const r = tur5Run(act, text, tur7Log());
+      if (act.replaceMeals) assert.equal(r.planResult.applied, false, text);
+      tur7Expect3340(r, text);
+    });
+  });
+});
+ok("tur9 -mesinler/-masınlar + açık extrasOnly: sadece ekstralar gider, 2150", () => {
+  [
+    "planı değiştirmesinler, sadece ekstraları temizle",
+    "ekstraları temizlemesinler, sadece ekstraları temizle",
+    "bugünü sıfırlamasınlar, sadece ekstraları temizle",
+    "kayıtları düzeltmesinler, sadece ekstraları temizle",
+  ].forEach((text) => {
+    const r = tur5Run(
+      { clearExtraFoods: true, replaceMeals: INVENTED_MEALS }, text, tur7Log(),
+    );
+    assert.equal(r.planResult.applied, false, text);
+    assert.deepEqual(r.dailyLog.customMeals, CUSTOM_MEALS, text);
+    tur4Expect2150(r);
+  });
+});
+
+// --- 4) Semantik eşanlam kilidi ---
+const tur9SemanticTexts = [
+  "kayıtları bırak, whey içtim ekle",
+  "planı bırak, whey içtim ekle",
+  "ekstraları bırak, whey içtim ekle",
+  "plana elleme, whey içtim ekle",
+  "plana ellemeyin, whey içtim ekle",
+  "planı kurcalama, whey içtim ekle",
+  "kayıtlarla oynama, whey içtim ekle",
+  "kayıtlarla oynamayın, whey içtim ekle",
+  "böyle kalsın, whey içtim ekle",
+  "aynı kalsın, whey içtim ekle",
+  "böyle dursun, whey içtim ekle",
+  "aynı şekilde kalsın, whey içtim ekle",
+  "dokunma, whey içtim ekle",
+  "bozma, whey içtim ekle",
+  "kalsın, whey içtim ekle",
+  "dokunmayın, whey içtim ekle",
+  "bozmayın, whey içtim ekle",
+];
+ok("tur9 semantik eşanlam kilidi niyeti algısı", () => {
+  tur9SemanticTexts.forEach((t) => {
+    assert.equal(isMealPlanChangeIntent(t), false, t);
+    assert.equal(isExtrasOnlyIntent(t), false, t);
+    assert.equal(isCorrectionIntent(t), false, t);
+  });
+});
+ok("tur9 semantik eşanlam kilidi + whey: her sapmada 3340, kayıtlar korunur", () => {
+  tur9SemanticTexts.forEach((text) => {
+    tur7SapmaActs.forEach((act) => {
+      const r = tur5Run(act, text, tur7Log());
+      if (act.replaceMeals) assert.equal(r.planResult.applied, false, text);
+      tur7Expect3340(r, text);
+    });
+  });
+});
+ok("tur9 semantik eşanlam yemeksiz: kayıtlar aynen 3220, uydurma yemek yok", () => {
+  ["kayıtları bırak", "dokunma", "böyle kalsın", "plana elleme",
+  ].forEach((text) => {
+    [{ clearExtraFoods: true }, { resetDay: true },
+     { replaceDayFoods: [AKSAM] }, { addFoods: [WHEY] },
+    ].forEach((act) => {
+      const r = tur5Run(act, text, tur7Log());
+      assert.deepEqual(r.dailyLog.checkedMeals, [0, 1], text);
+      assert.deepEqual(r.complianceDay, { dinner: "uydum" }, text);
+      assert.equal(r.dailyLog.extraFoods.length, 2, text);
+      assert.equal(totalKcal(r), 3220, text);
+    });
+  });
+});
+ok("tur9 semantik eşanlam + açık extrasOnly: sadece ekstralar gider, 2150", () => {
+  ["kayıtları bırak, sadece ekstraları temizle",
+   "dokunma, sadece ekstraları temizle",
+   "böyle kalsın, sadece ekstraları temizle",
+  ].forEach((text) => {
+    const r = tur5Run(
+      { clearExtraFoods: true, resetDay: true, replaceMeals: INVENTED_MEALS },
+      text, tur7Log(),
+    );
+    assert.equal(r.planResult.applied, false, text);
+    assert.deepEqual(r.dailyLog.customMeals, CUSTOM_MEALS, text);
+    tur4Expect2150(r);
+  });
+});
+ok("tur9 yemek adı + kalsın kilit değildir: gece lor kalsın 2270", () => {
+  const r = tur5Run(
+    { clearExtraFoods: true, addFoods: [WHEY] },
+    "gece lor kalsın, whey içtim ekle", tur7Log(),
+  );
+  assert.deepEqual(r.dailyLog.checkedMeals, [0, 1]);
+  assert.deepEqual(r.complianceDay, { dinner: "uydum" });
+  assert.equal(r.dailyLog.extraFoods.length, 1);
+  assert.equal(totalKcal(r), 2270);
+});
+
+// --- 5) "Uydum demedim" + "işaretini ekleme/işareti koyma" kilidi ---
+ok("tur9 uydum demedim + kahvaltı Uydum sapması: 3340 (3504 değil)", () => {
+  ["uydum demedim, whey içtim ekle",
+   "kahvaltıya uydum demedim, whey içtim ekle",
+  ].forEach((text) => {
+    const r = tur5Run(
+      { setKykMark: { breakfast: "uydum" }, addFoods: [WHEY] }, text, tur7Log(),
+    );
+    tur7Expect3340(r, text);
+    assert.ok(r.logs.some((l) => l.includes("uyum bildirimi yapmadın")), text);
+    tur7SapmaActs.forEach((act) => {
+      const r2 = tur5Run(act, text, tur7Log());
+      if (act.replaceMeals) assert.equal(r2.planResult.applied, false, text);
+      tur7Expect3340(r2, text);
+    });
+  });
+  // Reddedilen öğünden sonra gerçek bildirim meşrudur, akşamda kalır
+  const r = tur5Run(
+    { setKykMark: { breakfast: "uydum" }, addFoods: [WHEY] },
+    "kahvaltıya uydum demedim, akşama uydum, whey içtim ekle", tur7Log(),
+  );
+  tur7Expect3340(r, "kahvaltıya uydum demedim, akşama uydum");
+});
+const tur9MarkBanTexts = [
+  "uydum işaretini ekleme, whey içtim ekle",
+  "işareti koyma, whey içtim ekle",
+  "uydum işareti koyma, whey içtim ekle",
+  "işareti koymayın, whey içtim ekle",
+  "uydum işaretini eklemesinler, whey içtim ekle",
+];
+ok("tur9 işaretini ekleme/işareti koyma kayıt kilidi: her sapmada 3340", () => {
+  tur9MarkBanTexts.forEach((text) => {
+    assert.equal(isMealPlanChangeIntent(text), false, text);
+    assert.equal(isExtrasOnlyIntent(text), false, text);
+    assert.equal(isCorrectionIntent(text), false, text);
+    tur7SapmaActs.forEach((act) => {
+      const r = tur5Run(act, text, tur7Log());
+      if (act.replaceMeals) assert.equal(r.planResult.applied, false, text);
+      tur7Expect3340(r, text);
+    });
+  });
+});
+
 console.log(`\n${passed} test geçti`);
