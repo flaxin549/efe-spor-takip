@@ -224,12 +224,15 @@ function negativeDestructiveScopes(n) {
 
 /// Fiil geçişi olumsuz emir/dilek mi? ("dokunma", "dokunmayın",
 /// "bozmasın", "dokunmayasın", "bozmadan", "sakın dokun",
-/// "dokunmak istemiyorum") Konuşanın kendi eylemi ("dokundum",
-/// "dokunuyorum") ve olumlu emir ("dokun", "boz") sayılmaz.
+/// "dokunmak istemiyorum") Edilgen olumsuz da öyle: "dokunulmasın",
+/// "karışılmasın", "el sürülmesin", "oynanmasın", "kurcalanmasın",
+/// "uğraşılmasın" (edilgen eki olumsuz ekin önündedir). Konuşanın
+/// kendi eylemi ("dokundum", "dokunuyorum") ve olumlu emir/dilek
+/// ("dokun", "boz", "dokunulsun") sayılmaz.
 function isNegativeImperativeOccurrence(occ) {
   if (isWarnedOccurrence(occ)) return true;
   if (/^m[ea]$/.test(occ.suffix)) return true;
-  return /^m/.test(occ.suffix)
+  return /^(?:[iu][ln]|n)?m/.test(occ.suffix)
     && isNegativeOrNonRequestVerbForm(`${occ.suffix} ${occ.after}`);
 }
 
@@ -246,12 +249,20 @@ function isNegativeImperativeOccurrence(occ) {
 /// "kayıtlara el sürme/elini sürme", "kayıtlara/plana karışma",
 /// "planla ilgili bir şey yapma", "böyle/aynı kalsın", nesnesiz
 /// "dokunma/bozma/kalsın, whey içtim", "uydum işaretini ekleme /
-/// işareti koyma" ve "uydum demedim". Olumlu karşılıkları kilit
-/// değildir: "plana dokun, değiştir", "planı boz, yeni plan yaz",
-/// "plan değişikliği olsun", "gece lor kalsın" (yemek adı, kayıt
+/// işareti koyma" ve "uydum demedim". Edilgen olumsuzlar da
+/// kilitler: "kayıtlara dokunulmasın/karışılmasın/el sürülmesin",
+/// "planla oynanmasın/kurcalanmasın", "kayıtlarla oynanmasın".
+/// "Planla uğraşma/uğraşmayın/uğraşılmasın" da kilittir (planla
+/// vasıta eki almış isimdir, "planla" emri değildir), "planla
+/// devam ediyorum/ediyoruz/et" de öyle (plan aynen sürüyor).
+/// Olumlu karşılıkları kilit değildir: "plana dokun, değiştir",
+/// "planı boz, yeni plan yaz", "plan değişikliği olsun",
+/// "kayıtlara dokunulsun", "gece lor kalsın" (yemek adı, kayıt
 /// öznesi yok), "moralimi bozma" / "bana dokunma" / "yemeğe el
-/// sürme" / "işime karışma" (nesne kayıt değildir, nesnesiz de
-/// değildir).
+/// sürme" / "işime karışma" / "işimle uğraşma" (nesne kayıt
+/// değildir, nesnesiz de değildir). "Planla aram iyi / planla
+/// uyumluyum" kilit değildir ama plan emri de değildir (aşağıda
+/// isMealPlanChangeIntent planla vasıta ekini ayırır).
 function hasSemanticRecordLock(n) {
   const recordObject = /^(ekstra|eklenen|plan|kayit|gun|bugun|tik|uydum|isaret|menu|ogun|her|hicbir)/;
   const words = n.split(" ").filter(Boolean);
@@ -263,15 +274,19 @@ function hasSemanticRecordLock(n) {
     || /^(sakin|asla|lutfen|sadece|yalnizca|ve|ama|ekle|ekleyin|yedim|ictim)$/
       .test(words[i - 1] || "");
   // Nesne + dokunma/bozma ve eşanlamları elleme/kurcalama/oynama/
-  // karışma (nesne fiile yakın olmalı); nesnesiz dokunma/bozma/
-  // karışma da kilitler. "Planla oynama/kurcalama"da planla kayıt
-  // nesnesidir (vasıta eki), plan emri değildir.
-  const touchOrSpoil = verbOccurrences(n, ["dokun", "boz", "elle", "kurcala", "oyna", "karis"])
+  // karışma/uğraşma (nesne fiile yakın olmalı); nesnesiz dokunma/
+  // bozma/karışma/uğraşma da kilitler. "Planla oynama/kurcalama/
+  // uğraşma"da planla kayıt nesnesidir (vasıta eki), plan emri
+  // değildir. Edilgen olumsuzlar da buradan geçer:
+  // "kayıtlara dokunulmasın/karışılmasın", "planla oynanmasın/
+  // kurcalanmasın/uğraşılmasın", "kayıtlarla oynanmasın".
+  const touchOrSpoil = verbOccurrences(n, ["dokun", "boz", "elle", "kurcala", "oyna", "karis", "ugras"])
     .some((o) => isNegativeImperativeOccurrence(o)
       && (o.before.slice(-4).some((w) => recordObject.test(w)) || bareBefore(o.index)));
   if (touchOrSpoil) return true;
   // El sürme deyimi: "kayıtlara el sürme", "plana elini sürmeyin",
-  // "sakın kayıtlara el sür", nesnesiz "el sürme, whey içtim".
+  // "sakın kayıtlara el sür", edilgen "kayıtlara el sürülmesin",
+  // nesnesiz "el sürme, whey içtim".
   // Nesne kayıt değilse ("yemeğe el sürme") kilit değildir.
   const handOff = verbOccurrences(n, ["sur"]).some((o) => {
     if (!isNegativeImperativeOccurrence(o)) return false;
@@ -301,11 +316,28 @@ function hasSemanticRecordLock(n) {
   if (leaveAlone) return true;
   // İşaret eklemeyi yasaklamak da kilittir: "uydum işaretini
   // ekleme", "işareti koyma/koymayın/koymasınlar", "sakın işareti
-  // koy". Model bu mesajda kayıt silerse/değiştirirse korunur.
-  const markAddBan = verbOccurrences(n, ["ekle", "koy", "yaz", "isaretle"])
+  // koy", edilgen "işaret eklenmesin/konulmasın/atılmasın".
+  // Model bu mesajda kayıt silerse/değiştirirse korunur.
+  const markAddBan = verbOccurrences(n, ["ekle", "koy", "kon", "at", "yaz", "isaretle"])
     .some((o) => isNegativeImperativeOccurrence(o)
       && o.before.slice(-3).some((w) => /^(isaret|tik|uydum)/.test(w)));
   if (markAddBan) return true;
+  // Planla devam etmek planın aynen sürmesidir, kilittir:
+  // "planla devam ediyorum/ediyoruz/edeceğim/et/edelim",
+  // "planla devam etmek istiyorum". Olumsuz devam kilit değildir:
+  // "planla devam etmek istemiyorum" plan değişikliğine açıktır.
+  if (/\bplanla\s+devam\s+(?:et|edin|ediniz|etsin|etsinler|edelim|ediyorum|ediyoruz|ediyorsun|ediyorsunuz|edecegim|edecegiz|etmek\s+(?:istiyorum|isterim|istiyoruz))\b/.test(n)) return true;
+  if (/\bplanla\s+devam\s*$/.test(n)) return true;
+  // Plan revize/optimize edilmesin: olumsuzluk edilgen et
+  // fiilindedir ("revize etme" olumsuz plan fiili yolundan geçer,
+  // "revize edilmesin/edilmemeli/edilmeden" buradan).
+  const revizePassiveBan = verbOccurrences(n, ["ed"]).some((o) => (
+    /^(?:[iu][ln]|n)m/.test(o.suffix)
+    && isNegativeOrNonRequestVerbForm(`${o.suffix} ${o.after}`)
+    && /\b(revize|optimize)\b/.test(o.before.join(" "))
+    && o.before.slice(-6).some((w) => recordObject.test(w))
+  ));
+  if (revizePassiveBan) return true;
   // "Uydum demedim/demiyorum": uyum bildirimi reddi, kayıt kilidi
   if (userDeniedUydumFromText(n)) return true;
   // Hiçbir + olumsuz değiştirme/yıkıcı fiil: "hiçbir şeyi değiştirme",
@@ -313,7 +345,7 @@ function hasSemanticRecordLock(n) {
   const nothingVerb = verbOccurrences(n, [
     "degistir", "guncelle", "yenile", "duzenle", "ayarla",
     "temizle", "sil", "kaldir", "duzelt", "sifirla", "dokun", "boz",
-    "elle", "kurcala", "oyna", "karis",
+    "elle", "kurcala", "oyna", "karis", "ugras",
   ]).some((o) => isNegativeVerbOccurrence(o)
     && o.before.slice(-5).some((w) => w === "hicbir"));
   if (nothingVerb) return true;
@@ -552,6 +584,16 @@ export function isExtrasOnlyIntent(text) {
 /// zarf-fiil değiştirmeyerek/değiştirmeyeli ve olumsuz emir
 /// 3. çoğul değiştirmesinler/temizlemesinler/sıfırlamasınlar/
 /// düzeltmesinler de olumsuzdur.
+/// Edilgen olumsuz da aynı eklerle kurulur, edilgen eki olumsuz
+/// ekin önündedir: dokunulmasın, karışılmasın, el sürülmesin,
+/// oynanmasın, kurcalanmasın, uğraşılmasın, kayıtlar silinmesin,
+/// tikler kaldırılmasın, plan değiştirilmesin/güncellenmesin,
+/// ekstralar temizlenmesin, gün sıfırlanmasın, kayıtlar
+/// düzeltilmesin (ve dokunulmamalı, silinmeden, temizlenmeyecek,
+/// değiştirilmemesi lazım gibi devamları). Edilgen eki atılıp
+/// kalan ek aynı kurallarla değerlendirilir; olumlu edilgen
+/// ("plan değiştirilsin", "ekstralar temizlensin", "kayıtlara
+/// dokunulsun") olumsuz değildir, meşru istektir.
 /// "planı değiştirelim mi" danışma değildir, birlikte yapma
 /// önerisidir, istek sayılır.
 function isNegativeOrNonRequestVerbForm(rest) {
@@ -563,6 +605,18 @@ function isNegativeOrNonRequestVerbForm(rest) {
   // "ekstraları temizle sakın" ("sakın unutma" hariç)
   if (/^(sakin|asla)\b(?!\s+(unutma|unutmayin|bak|dur|bekle|soyleme)\b)/.test(after)) return true;
   if (!suffix) return false; // yalın emir: değiştir / güncelle / yenile
+  // Edilgen olumsuz: edilgen eki (-(ı/i/u/ü)l, ünlü sonrası -n,
+  // l sonrası -(ı/i)n) olumsuz ekin önündedir; ek atılır, kalan
+  // olumsuz ek aynı kurallarla değerlendirilir: dokunul-masın,
+  // karışıl-masın, sürül-mesin, oynan-masın, kurcalan-masın,
+  // uğraşıl-masın, silin-mesin, kaldırıl-masın, değiştiril-mesin,
+  // temizlen-mesin, sıfırlan-masın, düzeltil-mesin,
+  // güncellen-mesin, dokunul-mamalı, silin-meden,
+  // temizlen-meyecek, değiştiril-memesi. Olumlu edilgende
+  // (değiştiril-sin, temizlen-sin, dokunul-sun) kalan ek m ile
+  // başlamaz, buraya girmez.
+  const passive = /^(?:[iu][ln]|n)(m.*)$/.exec(suffix);
+  if (passive) return isNegativeOrNonRequestVerbForm(`${passive[1]} ${after}`);
   // Olumsuz şimdiki/geniş/geçmiş/öğrenilen: değiştirmiyorum,
   // değiştirmez, değiştirmedi(m), değiştirmemiş, ayarlamaz
   if (/^m[iu]yor/.test(suffix)) return true;
@@ -609,6 +663,10 @@ function isNegativeOrNonRequestVerbForm(rest) {
   if (/^m[ea]y[iu]ver/.test(suffix)) return true;
   // Olumsuz mastar: değiştirmemek lazım, ayarlamamak gerek
   if (/^m[ea]m[ea]k$/.test(suffix)) return true;
+  // Olumsuz isim-fiil iyelik: dokunmaması/değiştirmemesi lazım,
+  // dokunmaman(ız)/değiştirmemen(iz) lazım (edilgeni yukarıdan
+  // soyulur: dokunulmaması, değiştirilmemesi)
+  if (/^m[ea]m[ea](?:s[iu](?:n[iu]z|n|m[iu]z|leri)?|n|n[iu]z|m|m[iu]z)$/.test(suffix)) return true;
   // 1. tekil olumsuz geniş: değiştirmem / ayarlamam ("değiştirmem
   // lazım" isim-fiildir, meşru istektir)
   if (/^m[ea]m$/.test(suffix)
@@ -649,9 +707,14 @@ function isNegativeOrNonRequestVerbForm(rest) {
 /// Semantik kilit de hayırdır: "planla oynama/kurcalama" (planla
 /// vasıta eki almış isimdir), "planla ilgili bir şey yapma",
 /// "kayıtlara el sürme/karışma", "plan kalsın" plan değişikliği
-/// değildir; meşru emir "bugünü planla" korunur. Plan kelimesinin
-/// geçmesi yetmez, değiştirme/oluşturma fiili olumlu istek kipiyle
-/// gerekir.
+/// değildir; meşru emir "bugünü planla" korunur. Edilgen olumsuz
+/// da hayırdır: "plan değiştirilmesin/güncellenmesin/revize
+/// edilmesin", "planla oynanmasın/kurcalanmasın/uğraşılmasın".
+/// "Planla uğraşma/uğraşmayın" kilit, "planla devam ediyorum"
+/// semantik kilit, "planla aram iyi / planla uyumluyum" ise
+/// sadece durum bildirimidir: üçü de plan emri değildir,
+/// replaceMeals planı ezemez. Plan kelimesinin geçmesi yetmez,
+/// değiştirme/oluşturma fiili olumlu istek kipiyle gerekir.
 export function isMealPlanChangeIntent(text) {
   const n = normName(text);
   if (hasSemanticRecordLock(n)) return false;
@@ -669,11 +732,14 @@ export function isMealPlanChangeIntent(text) {
   const warnedAfter = (match) => /^\s+(sakin|asla)\b(?!\s+(unutma|unutmayin|bak|dur|bekle|soyleme)\b)/
     .test(n.slice(match.index + match[0].length));
   // "planla" emri ("bugünü planla", "günü planlar mısın") meşrudur;
-  // vasıta eki almış isim ("planla oynama/kurcalama/ilgili/birlikte/
-  // devam et") ve çoğul isim ("planlar kalsın") emir değildir.
+  // vasıta eki almış isim ("planla oynama/kurcalama/uğraşma/
+  // oynanmasın/kurcalanmasın/uğraşılmasın/ilgili/birlikte/devam
+  // ediyorum") ve durum bildirimi ("planla aram iyi", "planla
+  // uyumluyum/uyum içindeyim", "planla iyiyim/mutluyum/
+  // anlaşıyorum") ile çoğul isim ("planlar kalsın") emir değildir.
   for (const planla of n.matchAll(/\b(planla|planlar)\b/g)) {
     const nextWord = n.slice(planla.index + planla[0].length).trim().split(" ")[0] || "";
-    if (/^(oyna\w*|kurcala\w*|dokun\w*|elle\w*|bozma\w*|karis\w*|ilgili|alakali|hakkinda|birlikte|devam|kalsin|dursun|degismesin)$/
+    if (/^(oyna\w*|kurcala\w*|dokun\w*|elle\w*|bozma\w*|karis\w*|ugras\w*|aram\w*|uyum\w*|iyiyim|mutluyum|anlas\w*|ilgili|alakali|hakkinda|birlikte|devam|kalsin|dursun|degismesin)$/
       .test(nextWord)) continue;
     if (!warned(planla, planla[1]) && !warnedAfter(planla)) return true;
   }
@@ -955,17 +1021,25 @@ function isMainMealFood(raw, slot) {
 ///   3. çoğul da kilitler: "ekstraları temizlemeyesin/temizlemesinler,
 ///   whey içtim", "bugünü sıfırlamayasın/sıfırlamasınlar, whey
 ///   içtim", "planı değiştirmesinler", "kayıtları düzeltmesinler".
+///   Edilgen olumsuz da kilitler: "kayıtlara dokunulmasın/
+///   karışılmasın/el sürülmesin", "planla oynanmasın/kurcalanmasın/
+///   uğraşılmasın", "kayıtlarla oynanmasın", "kayıtlar silinmesin",
+///   "tikler kaldırılmasın", "plan değiştirilmesin", "ekstralar
+///   temizlenmesin" (extrasOnly/düzeltme sayılmaz, ekstralar
+///   silinmez) + whey içtimde her sapmada kayıtlar korunur (3340).
 ///   Semantik kilit de öyle: "ekstralara/plana/kayıtlara dokunma",
 ///   "plan/kayıtlar/tikler/işaretler kalsın", "günü olduğu gibi
 ///   bırak", "kayıtları/planı/ekstraları bırak", "plana elleme",
 ///   "planı kurcalama", "kayıtlarla oynama", "planla oynama/
-///   kurcalama", "planla ilgili bir şey yapma", "kayıtlara el
-///   sürme/karışma", "böyle/aynı kalsın", nesnesiz "dokunma/bozma/
-///   kalsın", "planı bozma", "plan değişikliği olmasın", "hiçbir
-///   şeyi değiştirme", "uydum işaretini ekleme/işareti koyma" +
-///   whey içtimde model reset/clear/replace gönderse bile kayıtlar
-///   korunur; kilit replaceMeals yolunda da kontrol edilir, plan
-///   ezilemez (3340, 2210 değil), "bugünü planla" meşru emirdir.
+///   kurcalama/uğraşma/uğraşmayın", "planla ilgili bir şey yapma",
+///   "planla devam ediyorum", "kayıtlara el sürme/karışma",
+///   "böyle/aynı kalsın", nesnesiz "dokunma/bozma/kalsın", "planı
+///   bozma", "plan değişikliği olmasın", "hiçbir şeyi değiştirme",
+///   "uydum işaretini ekleme/işareti koyma" + whey içtimde model
+///   reset/clear/replace gönderse bile kayıtlar korunur; kilit
+///   replaceMeals yolunda da kontrol edilir, plan ezilemez (3340,
+///   2210 değil), "bugünü planla" meşru emirdir. "Planla aram iyi /
+///   planla uyumluyum" plan emri değildir, replaceMeals ezemez.
 ///   Kilit altında içtim'siz "whey ekle" de, nesne fiilden sonra
 ///   "kayıtları bırak/dokunma/plan kalsın, ekle whey" de yemek
 ///   eklemedir, eklenir (3340; extrasOnly varyantı "sadece
