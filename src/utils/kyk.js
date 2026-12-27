@@ -243,15 +243,21 @@ export function dayVerdicts(day, ctx = {}) {
   };
 }
 
-/// Gömülü + yüklenen menüleri birleştirir. Yüklenen gün, gömülü günü tamamen ezer.
+/// Gömülü + yüklenen menüleri ÖĞÜN ÖĞÜN birleştirir: yüklenen kahvaltı
+/// sadece kahvaltıyı, yüklenen akşam sadece akşamı ezer; öbür öğün
+/// (gömülü ya da daha önce yüklenmiş) aynen kalır.
 export function mergeMenus(uploaded) {
-  const days = { ...EMBEDDED_KYK_MENU };
+  const days = {};
+  for (const [date, day] of Object.entries(EMBEDDED_KYK_MENU)) {
+    days[date] = { breakfast: day.breakfast || null, dinner: day.dinner || null };
+  }
   const uploadedDays = uploaded?.days || {};
   for (const [date, day] of Object.entries(uploadedDays)) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(date) && day && typeof day === "object") {
+      const base = days[date] || { breakfast: null, dinner: null };
       days[date] = {
-        breakfast: Array.isArray(day.breakfast) ? day.breakfast : null,
-        dinner: Array.isArray(day.dinner) ? day.dinner : null,
+        breakfast: Array.isArray(day.breakfast) && day.breakfast.length ? day.breakfast : base.breakfast,
+        dinner: Array.isArray(day.dinner) && day.dinner.length ? day.dinner : base.dinner,
       };
     }
   }
@@ -299,12 +305,15 @@ function splitItems(text) {
 ///  21/12/2026 | a, b | c, d        (tablo kopyası, sekme de olur)
 ///  21 Kahvaltı: ...                 (ay/yıl parametrelerinden)
 /// Dönen: {days: {"YYYY-MM-DD": {breakfast:[], dinner:[]|null}}, count}
-export function parseMenuText(text, { month, year } = {}) {
+/// onlyMeal: "breakfast" | "dinner" verilirse sadece o öğün alınır;
+/// etiketsiz satırlar o öğüne yazılır, öbür öğünün kalemleri atılır.
+export function parseMenuText(text, { month, year, onlyMeal } = {}) {
   const days = {};
   let current = null; // {date, meal}
   const ensure = (date) => (days[date] = days[date] || { breakfast: [], dinner: [] });
   const addItems = (date, meal, items) => {
     if (!date || !items.length) return;
+    if (onlyMeal && meal !== onlyMeal) return;
     const day = ensure(date);
     for (const it of items) if (!day[meal].includes(it)) day[meal].push(it);
   };
@@ -338,14 +347,14 @@ export function parseMenuText(text, { month, year } = {}) {
     }
     if (!date && month && year) {
       m = line.match(/^(\d{1,2})(?:\s|$|[.)-])/);
-      if (m && +m[1] >= 1 && +m[1] <= 31 && (/kahvalti|aksam|sabah/.test(n) || /[\t|]/.test(line))) {
+      if (m && +m[1] >= 1 && +m[1] <= 31 && (/kahvalti|aksam|sabah/.test(n) || /[\t|]/.test(line) || (onlyMeal && line.includes(",")))) {
         date = isoDate(year, month, +m[1]);
         rest = line.slice(m[0].length);
       }
     }
 
     if (date) {
-      current = { date, meal: "breakfast" };
+      current = { date, meal: onlyMeal || "breakfast" };
       ensure(date);
     }
     if (!current) continue;
@@ -392,7 +401,8 @@ export function parseMenuText(text, { month, year } = {}) {
 }
 
 /// PT AI fotoğraf cevabından JSON menü çıkarır ve doğrular.
-export function parseMenuJson(text) {
+/// onlyMeal verilirse sadece o öğün alınır, öbürü null kalır.
+export function parseMenuJson(text, onlyMeal) {
   const m = String(text || "").match(/\{[\s\S]*\}/);
   if (!m) return { days: {}, count: 0 };
   let obj;
@@ -404,8 +414,8 @@ export function parseMenuJson(text) {
     const clean = (arr) => (Array.isArray(arr)
       ? arr.map((s) => String(s).trim()).filter((s) => s.length > 1).slice(0, 12)
       : []);
-    const breakfast = clean(day.breakfast || day.kahvalti);
-    const dinner = clean(day.dinner || day.aksam);
+    const breakfast = onlyMeal === "dinner" ? [] : clean(day.breakfast || day.kahvalti);
+    const dinner = onlyMeal === "breakfast" ? [] : clean(day.dinner || day.aksam);
     if (breakfast.length || dinner.length) {
       days[date] = { breakfast: breakfast.length ? breakfast : null, dinner: dinner.length ? dinner : null };
     }

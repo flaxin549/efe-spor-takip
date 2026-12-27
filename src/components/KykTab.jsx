@@ -119,13 +119,22 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
   }
 
   const [showImport, setShowImport] = useState(false);
+  const [impTab, setImpTab] = useState("breakfast"); // breakfast | dinner
   const [pasteText, setPasteText] = useState("");
+  const [showPaste, setShowPaste] = useState(false);
   const [impMonth, setImpMonth] = useState(() => new Date().getMonth() + 1);
   const [impYear, setImpYear] = useState(() => new Date().getFullYear());
   const [preview, setPreview] = useState(null);
   const [impError, setImpError] = useState("");
+  const [photo, setPhoto] = useState(null); // {dataUrl, base64, mime}
   const [photoLoading, setPhotoLoading] = useState(false);
+  const [savedNote, setSavedNote] = useState("");
   const fileRef = useRef(null);
+
+  const switchImpTab = (meal) => {
+    setImpTab(meal);
+    setPreview(null); setPhoto(null); setImpError(""); setPasteText(""); setShowPaste(false); setSavedNote("");
+  };
 
   const view = new Date(`${viewDate}T12:00:00`);
   const plan = MEAL_PLAN[view.getDay()] || MEAL_PLAN[1];
@@ -166,14 +175,27 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
     checkedMeals: checked.includes(i) ? checked.filter((x) => x !== i) : [...checked, i],
   });
 
+  /// Sadece aktif sekmenin öğününü yazar; öbür öğün (kayıtlı/gömülü) ezilmez.
   const savePreview = () => {
     if (!preview?.count) return;
+    const meal = preview.meal || impTab;
+    const days = { ...(kykMenus?.days || {}) };
+    for (const [d, day] of Object.entries(preview.days)) {
+      if (!day[meal]?.length) continue;
+      days[d] = { breakfast: null, dinner: null, ...(days[d] || {}), [meal]: day[meal] };
+    }
     const months = { ...(kykMenus?.months || {}) };
     for (const d of Object.keys(preview.days)) {
-      months[d.slice(0, 7)] = { source: preview.source, importedAt: todayKey };
+      const mk = d.slice(0, 7);
+      const old = months[mk] || {};
+      months[mk] = {
+        ...old, source: preview.source, importedAt: todayKey,
+        meals: { ...(old.meals || {}), [meal]: { source: preview.source, importedAt: todayKey } },
+      };
     }
-    setKykMenus({ days: { ...(kykMenus?.days || {}), ...preview.days }, months });
-    setPreview(null); setPasteText(""); setImpError("");
+    setKykMenus({ days, months });
+    setPreview(null); setPasteText(""); setImpError(""); setPhoto(null);
+    setSavedNote(meal === "breakfast" ? "🌅 Kahvaltı tablosu kaydedildi." : "🌙 Akşam tablosu kaydedildi.");
     const first = Object.keys(preview.days).sort()[0];
     if (first) setViewDate(first);
   };
@@ -187,45 +209,56 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
   };
 
   const previewPaste = () => {
-    const parsed = parseMenuText(pasteText, { month: Number(impMonth), year: Number(impYear) });
+    const parsed = parseMenuText(pasteText, { month: Number(impMonth), year: Number(impYear), onlyMeal: impTab });
     if (!parsed.count) {
-      setImpError("Metinden tarihli menü çıkaramadım. Her satırda tarih + \"Kahvaltı:\" / \"Akşam:\" etiketi olsun (örn. 21.12.2026 Kahvaltı: Omlet, Peynir Akşam: Köfte, Pilav).");
+      setImpError(`Metinden tarihli ${impTab === "breakfast" ? "kahvaltı" : "akşam"} menüsü çıkaramadım. Her satırda tarih olsun (örn. 21.12.2026 Omlet, Peynir).`);
       setPreview(null);
       return;
     }
-    setImpError("");
-    setPreview({ ...parsed, source: "yapıştırılan metin" });
+    setImpError(""); setSavedNote("");
+    setPreview({ ...parsed, meal: impTab, source: "yapıştırılan metin" });
   };
 
   const onPhoto = (e) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setPhoto({
+        dataUrl: String(reader.result),
+        base64: String(reader.result).split(",")[1],
+        mime: file.type || "image/jpeg",
+      });
+      setPreview(null); setImpError(""); setSavedNote("");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const readPhoto = async () => {
+    if (!photo) return;
     if (!profile.apiKey?.trim()) {
       setImpError("Fotoğraftan okuma PT AI (Gemini) kullanır; önce Ayarlar'dan API anahtarını gir. Metin yapıştırma anahtarsız çalışır.");
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      setPhotoLoading(true); setImpError("");
-      try {
-        const base64 = String(reader.result).split(",")[1];
-        const reply = await askPTAI({
-          apiKey: profile.apiKey, model: profile.aiModel, fallbackModel: profile.aiFallbackModel,
-          systemPrompt: "Sen bir menü tablosu okuyucususun. Sadece istenen JSON'u ver, açıklama yazma. Okuyamadığın günü uydurma, atla.",
-          prompt: `Bu fotoğraf KYK yurt yemekhanesinin aylık menü tablosu (${impMonth}/${impYear} civarı). Tablodaki her günü oku ve SADECE şu JSON formatında ver:\n{"days":{"YYYY-MM-DD":{"breakfast":["kalem","kalem"],"dinner":["kalem","kalem"]}}}\nKurallar: tarihleri ${impYear} yılı ve tablodaki ay/gün ile yaz; kahvaltı ve akşam kalemlerini ayrı listele; okunamayan kalemi/günü yazma, uydurma; JSON dışında tek kelime yazma.`,
-          imageBase64: base64, mimeType: file.type || "image/jpeg",
-        });
-        const parsed = parseMenuJson(reply);
-        if (!parsed.count) setImpError("Fotoğraftan tarihli menü çıkaramadım. Tabloyu düz ve yakın çekip tekrar dene, ya da metni yapıştır.");
-        else setPreview({ ...parsed, source: "fotoğraf (PT AI)" });
-      } catch (err) {
-        setImpError(err.message || "Fotoğraf okunamadı.");
-      } finally {
-        setPhotoLoading(false);
-      }
-    };
-    reader.readAsDataURL(file);
+    const meal = impTab;
+    const mealTr = meal === "breakfast" ? "kahvaltı" : "akşam yemeği";
+    setPhotoLoading(true); setImpError("");
+    try {
+      const reply = await askPTAI({
+        apiKey: profile.apiKey, model: profile.aiModel, fallbackModel: profile.aiFallbackModel,
+        systemPrompt: "Sen bir menü tablosu okuyucususun. Sadece istenen JSON'u ver, açıklama yazma. Okuyamadığın günü uydurma, atla.",
+        prompt: `Bu fotoğraf KYK yurt yemekhanesinin aylık ${mealTr} tablosu (${impMonth}/${impYear} civarı). Tablodaki her günün SADECE ${mealTr} kalemlerini oku ve SADECE şu JSON formatında ver:\n{"days":{"YYYY-MM-DD":{"${meal}":["kalem","kalem"]}}}\nKurallar: tarihleri ${impYear} yılı ve tablodaki ay/gün ile yaz; sadece ${mealTr} kalemlerini listele, öbür öğünü yazma; okunamayan kalemi/günü yazma, uydurma; JSON dışında tek kelime yazma.`,
+        imageBase64: photo.base64, mimeType: photo.mime,
+      });
+      const parsed = parseMenuJson(reply, meal);
+      if (!parsed.count) setImpError(`Fotoğraftan tarihli ${mealTr} menüsü çıkaramadım. Tabloyu düz ve yakın çekip tekrar dene, ya da metni yapıştır.`);
+      else setPreview({ ...parsed, meal, source: "fotoğraf (PT AI)" });
+    } catch (err) {
+      setImpError(err.message || "Fotoğraf okunamadı.");
+    } finally {
+      setPhotoLoading(false);
+    }
   };
 
   return (
@@ -370,68 +403,132 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
 
           {uploadedMonths.map(([mk, info]) => (
             <p key={mk} className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
-              <span>Yüklü ay: <b className="text-slate-200">{mk}</b> ({info.source}, {info.importedAt})</span>
+              <span>Yüklü ay: <b className="text-slate-200">{mk}</b>
+                {info.meals
+                  ? <> — {info.meals.breakfast ? "🌅 kahvaltı ✓" : "🌅 kahvaltı yok"} • {info.meals.dinner ? "🌙 akşam ✓" : "🌙 akşam yok"}</>
+                  : <> ({info.source}, {info.importedAt})</>}
+              </span>
               <button onClick={() => deleteUploadedMonth(mk)} aria-label={`${mk} yüklemesini sil`}
                 className="min-w-[40px] min-h-[40px] rounded-xl text-rose-400 flex items-center justify-center press"><Trash2 size={15} /></button>
             </p>
           ))}
 
           <button onClick={() => setShowImport(!showImport)} className="btn-ghost w-full !min-h-[48px]">
-            <Upload size={16} className="text-lime" /> Aylık Tablo Yükle
+            <Upload size={16} className="text-lime" /> Tablo Yükle
           </button>
 
           {showImport && (
-            <div className="space-y-2.5 animate-fade-up">
+            <div className="space-y-3 animate-fade-up">
+              {/* İki ayrı sekme: kahvaltı / akşam */}
               <div className="grid grid-cols-2 gap-2">
-                <label className="block">
-                  <span className="label">Ay</span>
-                  <input type="number" inputMode="numeric" min="1" max="12" value={impMonth}
-                    onChange={(e) => setImpMonth(e.target.value)} className="field w-full mt-1 text-center" />
-                </label>
-                <label className="block">
-                  <span className="label">Yıl</span>
-                  <input type="number" inputMode="numeric" value={impYear}
-                    onChange={(e) => setImpYear(e.target.value)} className="field w-full mt-1 text-center" />
-                </label>
-              </div>
-              <textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={5}
-                placeholder={"Aylık tabloyu buraya yapıştır. Örnek:\n21.12.2026 Kahvaltı: Kaşarlı Omlet, Beyaz Peynir Akşam: Kasap Köfte, Bulgur Pilavı"}
-                className="field w-full !text-[13px] leading-relaxed" />
-              <div className="grid grid-cols-2 gap-2">
-                <button onClick={previewPaste} className="btn-primary !min-h-[52px]">
-                  <Upload size={16} /> Metni Önizle
+                <button onClick={() => switchImpTab("breakfast")}
+                  className={`min-h-[52px] rounded-2xl text-[13px] font-extrabold border press ${impTab === "breakfast" ? "bg-lime text-oled border-lime" : "bg-card2 border-line text-slate-200"}`}>
+                  🌅 Kahvaltı Tablosu
                 </button>
-                <button onClick={() => fileRef.current?.click()} disabled={photoLoading}
-                  className="min-h-[52px] rounded-2xl bg-sky-500/15 border border-sky-400/35 text-sky-300 text-sm font-extrabold flex items-center justify-center gap-1.5 press disabled:opacity-50">
-                  {photoLoading ? <Loader2 size={16} className="animate-spin" /> : <Camera size={16} />}
-                  Fotoğraftan Oku
+                <button onClick={() => switchImpTab("dinner")}
+                  className={`min-h-[52px] rounded-2xl text-[13px] font-extrabold border press ${impTab === "dinner" ? "bg-lime text-oled border-lime" : "bg-card2 border-line text-slate-200"}`}>
+                  🌙 Akşam Tablosu
                 </button>
-                <input ref={fileRef} type="file" accept="image/*" onChange={onPhoto} className="hidden" />
               </div>
+
+              <div className="flex items-center gap-2">
+                <span className="label shrink-0">Tablo ayı</span>
+                <input type="number" inputMode="numeric" min="1" max="12" value={impMonth} aria-label="Ay"
+                  onChange={(e) => setImpMonth(e.target.value)} className="field w-[64px] text-center" />
+                <input type="number" inputMode="numeric" value={impYear} aria-label="Yıl"
+                  onChange={(e) => setImpYear(e.target.value)} className="field w-[84px] text-center" />
+              </div>
+
+              {/* Tek akış: fotoğraf seç → oku → önizle → kaydet */}
+              {!photo && !preview && (
+                <button onClick={() => fileRef.current?.click()}
+                  className="w-full min-h-[64px] rounded-2xl bg-sky-500/15 border border-sky-400/35 text-sky-300 text-[15px] font-extrabold flex items-center justify-center gap-2 press">
+                  <Camera size={20} /> {impTab === "breakfast" ? "Kahvaltı" : "Akşam"} Tablosunun Fotoğrafını Seç / Çek
+                </button>
+              )}
+              <input ref={fileRef} type="file" accept="image/*" onChange={onPhoto} className="hidden" />
+
+              {photo && (
+                <div className="space-y-2">
+                  <img src={photo.dataUrl} alt="Yüklenen tablo fotoğrafı"
+                    className="w-full max-h-56 object-contain rounded-2xl border border-line bg-oled/60" />
+                  {!preview && (
+                    <div className="grid grid-cols-[1fr_auto] gap-2">
+                      <button onClick={readPhoto} disabled={photoLoading} className="btn-primary !min-h-[52px] disabled:opacity-50">
+                        {photoLoading
+                          ? <><Loader2 size={16} className="animate-spin" /> Okunuyor…</>
+                          : <>Tabloyu Oku</>}
+                      </button>
+                      <button onClick={() => fileRef.current?.click()} disabled={photoLoading}
+                        className="btn-ghost !min-h-[52px] px-4 disabled:opacity-50">Başka Fotoğraf</button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {impError && (
                 <p className="text-xs text-rose-300 bg-rose-400/10 border border-rose-400/30 rounded-2xl px-3.5 py-3">{impError}</p>
               )}
+              {savedNote && (
+                <p className="text-xs font-bold text-lime bg-lime/10 border border-lime/30 rounded-2xl px-3.5 py-3">{savedNote}</p>
+              )}
+
               {preview && (
                 <div className="bg-oled/60 border border-lime/35 rounded-2xl p-3.5 space-y-2">
-                  <p className="text-sm font-extrabold text-lime">Önizleme: {preview.count} gün ({preview.source})</p>
-                  <div className="max-h-48 overflow-y-auto rounded-xl border border-line">
+                  <p className="text-sm font-extrabold text-lime">
+                    {preview.meal === "breakfast" ? "🌅 Kahvaltı" : "🌙 Akşam"} önizleme: {preview.count} gün ({preview.source})
+                  </p>
+                  <div className="max-h-56 overflow-y-auto rounded-xl border border-line">
                     <table className="w-full border-collapse">
+                      <thead>
+                        <tr className="bg-lime/10 text-left">
+                          <th className="text-[11px] font-extrabold text-lime px-2 py-1.5 w-[56px]">TARİH</th>
+                          <th className="text-[11px] font-extrabold text-lime px-2 py-1.5">
+                            {preview.meal === "breakfast" ? "🌅 KAHVALTI" : "🌙 AKŞAM"}
+                          </th>
+                        </tr>
+                      </thead>
                       <tbody>
                         {Object.entries(preview.days).sort(([a], [b]) => a.localeCompare(b)).map(([d, day]) => (
-                          <tr key={d} className="border-t border-line/60 align-top first:border-0">
-                            <td className="px-2 py-1.5 text-[11px] font-extrabold text-slate-100 tabular-nums w-[52px]">{d.slice(8)}.{d.slice(5, 7)}</td>
-                            <td className="px-2 py-1.5 text-[11px] leading-snug text-slate-300">{day.breakfast?.length ? day.breakfast.join(", ") : "—"}</td>
-                            <td className="px-2 py-1.5 text-[11px] leading-snug text-slate-300">{day.dinner?.length ? day.dinner.join(", ") : "—"}</td>
+                          <tr key={d} className="border-t border-line/60 align-top">
+                            <td className="px-2 py-1.5 text-[11px] font-extrabold text-slate-100 tabular-nums">{d.slice(8)}.{d.slice(5, 7)}</td>
+                            <td className="px-2 py-1.5 text-[11px] leading-snug text-slate-300">
+                              {day[preview.meal]?.length ? day[preview.meal].join(", ") : "—"}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
+                  <p className="text-[11px] text-slate-400">
+                    Kaydedince sadece {preview.meal === "breakfast" ? "kahvaltı" : "akşam"} güncellenir, öbür öğün aynen kalır.
+                  </p>
                   <div className="grid grid-cols-2 gap-2">
                     <button onClick={savePreview} className="btn-primary !min-h-[52px]">Kaydet</button>
                     <button onClick={() => setPreview(null)} className="btn-ghost">Vazgeç</button>
                   </div>
                 </div>
+              )}
+
+              {/* İkincil seçenek: metin yapıştır */}
+              {!preview && (
+                showPaste ? (
+                  <div className="space-y-2">
+                    <textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={4}
+                      placeholder={impTab === "breakfast"
+                        ? "Kahvaltı tablosunu yapıştır. Örnek:\n21.12.2026 Kaşarlı Omlet, Beyaz Peynir"
+                        : "Akşam tablosunu yapıştır. Örnek:\n21.12.2026 Kasap Köfte, Bulgur Pilavı"}
+                      className="field w-full !text-[13px] leading-relaxed" />
+                    <button onClick={previewPaste} className="btn-primary w-full !min-h-[48px]">
+                      <Upload size={16} /> Metni Önizle
+                    </button>
+                  </div>
+                ) : (
+                  <button onClick={() => setShowPaste(true)}
+                    className="w-full text-center text-[12px] font-bold text-slate-400 underline underline-offset-4 py-1 press">
+                    Fotoğraf yerine metin yapıştırarak yükle
+                  </button>
+                )
               )}
             </div>
           )}
