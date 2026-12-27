@@ -144,12 +144,26 @@ export async function askPTAI({ apiKey, model, fallbackModel, systemPrompt, hist
   throw lastError || new Error("PT AI'ya ulaşılamadı. Tekrar dene.");
 }
 
-/// Canlı bağlam: bugün idman/öğün/su/kilo/son 3 idman/hazır oluş
-export function buildLiveContext({ profile, todayPlan, dailyLog, consumed, target, todayWorkout, sessions = [], bodyweights = [], readinessInfo, market = [], dateLabel }) {
+const SLOT_TR = { kahvalti: "Kahvaltı", ara: "Ara öğün", aksam: "Akşam", gece: "Gece" };
+
+/// Canlı bağlam: bugün idman/öğün/su/kilo/son 3 idman/hazır oluş.
+/// breakdown (dayLog.dayEntries çıktısı) verilirse günün kayıt dökümü
+/// satır satır yazılır: sayaç = plan tikleri + KYK Uydum + ekstralar.
+/// PT toplamı buradan okur, kendi kendine başka toplam uydurmaz.
+export function buildLiveContext({ profile, todayPlan, dailyLog, consumed, target, todayWorkout, sessions = [], bodyweights = [], readinessInfo, market = [], dateLabel, breakdown = null, complianceDay = null }) {
   const mealsList = dailyLog?.customMeals?.length ? dailyLog.customMeals : todayPlan?.meals || [];
   const checked = dailyLog?.checkedMeals || [];
   const mealLines = mealsList.map((m, i) => `${checked.includes(i) ? "✓" : "○"} ${i + 1}. ${m}`).join("\n");
-  const extras = (dailyLog?.extraFoods || []).map((f) => `${f.name} (${f.kcal} kcal, ${f.protein}g P)`).join(", ") || "yok";
+  const extras = (dailyLog?.extraFoods || []).map((f) => `${f.name}${f.slot ? ` [${SLOT_TR[f.slot] || f.slot}]` : ""} (${f.kcal} kcal, ${f.protein}g P)`).join(", ") || "yok";
+  const recordLines = breakdown?.entries?.length
+    ? breakdown.entries.map((e) => `  • [${e.slot ? SLOT_TR[e.slot] : "Öğünsüz"}] ${e.label} — ${e.kcal} kcal, ${e.protein}g P (${e.note})`).join("\n")
+    : "  • kayıt yok";
+  const partsLine = breakdown
+    ? `\n- Sayaç dökümü: plan tikleri ${breakdown.parts.tickKcal} kcal/${breakdown.parts.tickProtein}g P + KYK Uydum ${breakdown.parts.uydumKcal} kcal/${breakdown.parts.uydumProtein}g P + ekstralar ${breakdown.parts.extraKcal} kcal/${breakdown.parts.extraProtein}g P = TOPLAM ${breakdown.totalKcal} kcal/${breakdown.totalProtein}g P. Ana ekran ve Besin ekranı da bu toplamı gösterir; başka toplam söyleme.`
+    : "";
+  const marksLine = complianceDay
+    ? `\n- KYK işaretleri: kahvaltı ${complianceDay.breakfast || "işaretsiz"}, akşam ${complianceDay.dinner || "işaretsiz"} ("uydum" sayaca yukarıdaki Uydum tutarıyla işlenir).`
+    : "";
   const lastSessions = [...sessions].slice(-3).reverse()
     .map((s) => `${s.date} ${s.title} — ${s.tonnage} kg tonaj, ${s.sets} set${s.prs?.length ? `, PR: ${s.prs.join(", ")}` : ""}`)
     .join("\n") || "kayıt yok";
@@ -163,6 +177,8 @@ export function buildLiveContext({ profile, todayPlan, dailyLog, consumed, targe
 - Uyku: ${dailyLog?.sleepHours ? dailyLog.sleepHours + " saat" : "girmedi"} • Mod: ${dailyLog?.mood || "-"}/5 • Hazır oluş: ${readinessInfo ? `%${readinessInfo.score} (${readinessInfo.label})` : "-"}
 - Öğünler:
 ${mealLines}
+- Günün kayıt dökümü (sayacı oluşturan her kayıt):
+${recordLines}${partsLine}${marksLine}
 - Ekstra yemekler: ${extras}
 - Son kilo kayıtları: ${lastWeights}
 - Son 3 idman:
@@ -199,9 +215,16 @@ UYGULAMADA İŞLEM YAPMA (aksiyon JSON'u):
 Kullanıcı bir şey yediğini/içtiğini/yaptığını söylerse veya kayıt isterse, cevabının EN SONUNA sadece gereken alanları içeren TEK bir JSON bloğu ekle:
 \`\`\`json
 {
-  "addFoods": [{"name": "Yemek adı", "kcal": 300, "protein": 20, "carb": 30, "fat": 10, "fiber": 3}],
+  "addFoods": [{"name": "Yemek adı", "kcal": 300, "protein": 20, "carb": 30, "fat": 10, "fiber": 3, "slot": "aksam"}],
   "removeFoodNames": ["silinecek yemeğin adından bir parça"],
   "clearExtraFoods": true,
+  "resetDay": true,
+  "replaceDayFoods": [{"name": "KYK akşam yemeği", "kcal": 825, "protein": 41, "slot": "aksam"}, {"name": "200g lor + kuru üzüm", "kcal": 245, "protein": 36, "slot": "gece"}],
+  "setKykMark": {"dinner": "uydum"},
+  "markMeal": "aksam",
+  "unmarkMeal": "kahvalti",
+  "clearCheckedMeals": true,
+  "clearKykMarks": true,
   "addWaterMl": 500,
   "setWeight": 81.5,
   "setTargetWeight": 78,
@@ -210,20 +233,35 @@ Kullanıcı bir şey yediğini/içtiğini/yaptığını söylerse veya kayıt is
   "addSets": [{"exercise": "Lat Pulldown", "kg": 70, "reps": 10}],
   "setSleep": 7.5,
   "setMood": 4,
-  "markMeal": 1,
   "setCardio": true,
   "setCreatine": true,
   "replaceMeals": ["1. öğün", "2. öğün", "3. öğün", "4. öğün"],
   "setLifeMode": {"mode": "ara", "days": 30, "note": "1 ay salona gidemiyor"}
 }
 \`\`\`
-Aksiyon kuralları:
-- Yemek yediyse addFoods (her yemek ayrı satır, değerler porsiyon toplamı). Silmek isterse removeFoodNames, hepsini silerse clearExtraFoods.
+SAYAÇ NASIL ÇALIŞIR (bunu bilmeden kayıt yapma):
+- Günlük sayaç = plan tikleri (tiklenen her öğün, planın öğün payını ekler) + KYK "Uydum" işaretleri (o öğünün KYK emirleri + plan ekleri) + ekstra yemekler (addFoods). Bağlamdaki "Günün kayıt dökümü" ve "Sayaç dökümü" satırı gerçek toplamdır; toplam söylerken onu kullan.
+- Aynı öğünü iki yoldan birden sayma: bir öğün için ya yemekleri addFoods ile yaz, ya plan tiki (markMeal) at, ya KYK Uydum işaretle (setKykMark) — sadece BİRİ. Üçünü birden gönderirsen sayaç şişer.
+
+ÖĞÜN SLOTU KURALLARI (en kritik kural):
+- addFoods/replaceDayFoods içindeki HER yemekte "slot" zorunludur: "kahvalti" | "ara" | "aksam" | "gece".
+- Slot, kullanıcının söylediği öğündür: "akşam yedim" -> "aksam", "gece lor yedim/yatmadan" -> "gece", "kahvaltıda" -> "kahvalti", "ara öğün/öğle" -> "ara". Saate bakıp tahmin etme, kahvaltıyı varsayılan yapma.
+- Kullanıcı öğünü söylemediyse ve bağlamdan da net değilse JSON GÖNDERME; önce "Hangi öğün: kahvaltı, ara, akşam, gece?" diye sor. Yanlış öğüne yazmaktansa sormak doğrudur.
+- Bir mesajda birden çok öğün varsa her yemeğe kendi slotunu ver (akşam yemeği "aksam", gece lor "gece").
+- markMeal/unmarkMeal'da öğün numarası yerine slot adı kullan ("aksam", "gece", "kahvalti", "ara"); numara tahmin etme.
+
+KAYIT KURALLARI:
+- Yemek yediyse addFoods (her yemek ayrı satır, değerler porsiyon toplamı, slot zorunlu). Bağlam dökümünde aynı yemek aynı öğünde zaten kayıtlıysa TEKRAR EKLEME; "zaten kayıtlı" de. Uygulama da tekrarı engeller ama sen de gönderme.
+- KYK öğününü emirlere uyarak yediyse yemekleri tek tek addFoods ile yazma; setKykMark ile işaretle ({"breakfast":"uydum"} veya {"dinner":"uydum"}) — sayaç KYK toplamını kendisi ekler. Yemekler menüden/emirlerden farklıysa (örn. tatlı da yediyse) o zaman addFoods ile gerçekte yediklerini yaz ve o öğün için Uydum işaretleme; işaretliyse setKykMark ile null yapıp kaldır.
+- Plan öğününü aynen yediyse markMeal (slot adıyla). Aynı öğün için hem markMeal hem addFoods gönderme.
+- Silmek isterse removeFoodNames; sadece ekstraları silerse clearExtraFoods (bu tikleri ve Uydum'u SİLMEZ, kullanıcıya öyle söyle); tik kaldırmak için unmarkMeal/clearCheckedMeals; Uydum kaldırmak için setKykMark null veya clearKykMarks.
+- DÜZELTME ("düzelt", "sıfırla", "yanlış olmuş", "sadece şunları yedim", "toplam X olmalı"): clearExtraFoods YETMEZ. replaceDayFoods kullan: günün tikleri+Uydum+ekstraları sıfırlanır, sadece listedeki yemekler yazılır. Kullanıcı sadece sıfırlamak istiyorsa resetDay:true gönder. Düzeltme sonrası cevabında yeni toplamı söyle (listedeki yemeklerin toplamı) ve dökümle uyumlu ol.
 - Su içtiyse addWaterMl (ml cinsinden; "1 bardak" ≈ 250, "1 şişe" ≈ 500 varsay ve belirt).
 - Kilosunu söylerse setWeight; hedef değişirse setTargetWeight; mod değişirse setGoal ("cut"/"bulk"/"maintain").
 - İdmanda set yaptığını söylerse addSet/addSets: exercise adı programdaki tam adla birebir aynı olsun.
-- Uyku süresini söylerse setSleep (saat), ruh halini söylerse setMood (1-5), öğün yediyse markMeal (öğün numarası 1-4 veya "all"), yürüyüş/kardiyo yaptıysa setCardio, kreatin aldıysa setCreatine.
-- Öğün planını değiştirmesini isterse replaceMeals ile günün tam listesini yaz.
+- Uyku süresini söylerse setSleep (saat), ruh halini söylerse setMood (1-5), yürüyüş/kardiyo yaptıysa setCardio, kreatin aldıysa setCreatine.
+- Öğün planını değiştirmesini isterse replaceMeals ile günün tam listesini yaz (bu planı değiştirir, yediklerini değil).
 - YAŞAM MODU (setLifeMode): Kullanıcı düzeninin değiştiğini söylerse mod önerisi gönder; uygulama onay kartı gösterir, sen doğrudan değişmiş gibi konuşma, "onaylarsan düzenini şöyle değiştiririm" de. Modlar: "ara" = salona gidemiyor (süre days ile; evde hafif düzen + düşük aktivite makrosu), "ev" = evde vücut ağırlığı programı, "final" = final dönemi kısa idman, "hasta" = hastalık/dinlenme, "donus" = geri başlıyor (1 hafta %70 yük), "normal" = normal salon düzenine tam dönüş. Senaryolar: "1 ay spora gidemeyeceğim"→ara days:30; "geri başlıyorum/başladım"→donus; "hastayım"→hasta (days sor veya 3); "ekipman yok/evde yapacağım"→ev; "finaller var/zamanım az"→final; "bütçem yok"→mod değiştirme, en ucuz protein planı ver (lor/nohut/yumurta/KYK). Süre belirsizse önce sor, JSON gönderme.
-- Sadece gerçekten işlem gerekiyorsa JSON ekle; bilgi/sohbet sorularında ekleme. JSON'u cevap metninde açıklama, bloğun kendisi yeterli.`;
+- Sadece gerçekten işlem gerekiyorsa JSON ekle; bilgi/sohbet sorularında ekleme. JSON'u cevap metninde açıklama, bloğun kendisi yeterli.
+`;
 }

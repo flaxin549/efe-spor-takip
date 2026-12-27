@@ -31,6 +31,9 @@ const normalizeDay = (log) => {
       kcal: Math.max(0, Number(f.kcal) || 0), protein: Math.max(0, Number(f.protein) || 0),
       carb: Math.max(0, Number(f.carb) || 0), fat: Math.max(0, Number(f.fat) || 0),
       fiber: Math.max(0, Number(f.fiber) || 0),
+      // Öğün slotu + kaynak (PT eklemesi) korunur; eski kayıtta yoksa öğünsüz
+      slot: ["kahvalti", "ara", "aksam", "gece"].includes(f.slot) ? f.slot : undefined,
+      source: f.source === "pt" ? "pt" : undefined,
     }))
     : [];
   d.prepDone = Array.isArray(d.prepDone) ? d.prepDone : [];
@@ -365,7 +368,7 @@ export default function App() {
             todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily} market={market}
             messages={messages} setMessages={setMessages} program={effProgram} history={history} setHistory={setHistory} applyLifeMode={applyLifeMode}
             completedSessions={completedSessions} dailyLogs={dailyLogs} dateKey={dateKey}
-            kykMenus={kykMenus} kykCompliance={kykCompliance} />
+            kykMenus={kykMenus} kykCompliance={kykCompliance} setKykCompliance={setKykCompliance} />
         </div>
         {tab === "nutrition" && (
           <NutritionTab profile={profile} todayPlan={todayPlan} dailyLog={dailyLog} setDailyLog={updateDaily}

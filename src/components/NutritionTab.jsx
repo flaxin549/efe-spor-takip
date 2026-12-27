@@ -8,6 +8,7 @@ import { lookupBarcode } from "../utils/proHelpers";
 import { calcMacros, localDateKey } from "../utils/storage";
 import { consumedTotals, calorieAdvice } from "../utils/machine";
 import { kykConsumedTotals } from "../utils/kyk";
+import { dayEntries, resetDayFoodState, MEAL_SLOTS, SLOT_LABEL, SLOT_EMOJI } from "../utils/dayLog";
 import { Bar, SectionTitle, Stepper } from "./ui";
 import KykTab from "./KykTab";
 
@@ -52,6 +53,8 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
   const [scanning, setScanning] = useState(false);
   const [pending, setPending] = useState(null);
   const [grams, setGrams] = useState(100);
+  const [addSlot, setAddSlot] = useState("ara"); // eklenen yemeğin öğünü (kullanıcı seçer)
+  const [confirmReset, setConfirmReset] = useState(false);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const scanTimerRef = useRef(null);
@@ -129,7 +132,36 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
     }
   };
 
-  const addFood = (item) => setDailyLog({ ...dailyLog, extraFoods: [...(dailyLog.extraFoods || []), item] });
+  const addFood = (item) => setDailyLog({
+    ...dailyLog,
+    extraFoods: [...(dailyLog.extraFoods || []), { slot: addSlot, ...item }],
+  });
+
+  // Günün kayıt dökümü (tikler + Uydum + ekstralar) — ana ekran ve PT ile aynı toplam
+  const breakdown = dayEntries({
+    dailyLog, consumed, kykTotals, complianceDay: kykCompliance?.[dateKey] || {},
+  });
+  const deleteEntry = (entry) => {
+    if (entry.kind === "tick") {
+      setDailyLog({ ...dailyLog, checkedMeals: (dailyLog.checkedMeals || []).filter((i) => i !== entry.index) });
+    } else if (entry.kind === "uydum") {
+      const all = { ...(kykCompliance || {}) };
+      const day = { ...(all[dateKey] || {}) };
+      delete day[entry.index];
+      if (Object.keys(day).length) all[dateKey] = day; else delete all[dateKey];
+      setKykCompliance(all);
+    } else {
+      delExtra(entry.index);
+    }
+  };
+  const resetDay = () => {
+    const r = resetDayFoodState(dailyLog, kykCompliance?.[dateKey] || {});
+    setDailyLog(r.dailyLog);
+    const all = { ...(kykCompliance || {}) };
+    delete all[dateKey];
+    setKykCompliance(all);
+    setConfirmReset(false);
+  };
 
   const confirmPending = () => {
     if (!pending) return;
@@ -209,6 +241,59 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
         </button>
       </section>
 
+      {/* Günün kayıtları: sayacı oluşturan her şey, tek tek silinebilir */}
+      <section className="card p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <SectionTitle icon={Utensils}>Günün Kayıtları</SectionTitle>
+          <span className="text-xs font-extrabold text-lime tabular-nums">
+            Toplam {breakdown.totalKcal} kcal • {breakdown.totalProtein}g P
+          </span>
+        </div>
+        <p className="text-[11px] text-slate-400 leading-relaxed tabular-nums">
+          Plan tikleri {breakdown.parts.tickKcal} + KYK Uydum {breakdown.parts.uydumKcal} + ekstralar {breakdown.parts.extraKcal} kcal.
+          Ana ekran ve PT AI da bu toplamı gösterir. Yanlış kayıt varsa buradan sil.
+        </p>
+        {breakdown.entries.length === 0 ? (
+          <p className="text-[13px] text-slate-400">Bu gün için yemek kaydı yok. Sayaç 0.</p>
+        ) : (
+          <div className="space-y-1.5">
+            {breakdown.entries.map((e) => (
+              <div key={e.id} className="flex items-center gap-2 bg-oled/60 border border-line rounded-2xl pl-3 pr-1.5 py-1.5">
+                <span className="text-base shrink-0" aria-hidden>{e.slot ? SLOT_EMOJI[e.slot] : "🍽️"}</span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[13px] font-semibold leading-snug">
+                    <span className="text-lime font-extrabold">{e.slot ? SLOT_LABEL[e.slot] : "Öğünsüz"}</span>
+                    {" • "}{e.label}
+                  </span>
+                  <span className="block text-[11px] text-sky-300 tabular-nums">
+                    {e.kcal} kcal • {e.protein}g P • {e.note}
+                  </span>
+                </span>
+                <button aria-label={`Kaydı sil: ${e.label}`} onClick={() => deleteEntry(e)}
+                  className="min-w-[48px] min-h-[48px] rounded-xl text-rose-400 flex items-center justify-center press"><Trash2 size={17} /></button>
+              </div>
+            ))}
+          </div>
+        )}
+        {breakdown.entries.length > 0 && !confirmReset && (
+          <button onClick={() => setConfirmReset(true)}
+            className="w-full min-h-[52px] rounded-2xl bg-rose-400/10 border border-rose-400/40 text-rose-300 text-sm font-extrabold flex items-center justify-center gap-2 press">
+            <Trash2 size={17} /> Bu Günü Sıfırla (tik + Uydum + ekstralar)
+          </button>
+        )}
+        {confirmReset && (
+          <div className="rounded-2xl bg-rose-400/10 border border-rose-400/40 p-3.5 space-y-2.5 animate-pop">
+            <p className="text-[13px] font-bold text-rose-200 leading-relaxed">
+              Seçili günün tüm yemek kayıtları silinsin mi? Plan tikleri, KYK Uydum işaretleri ve eklenen yemekler gider, sayaç 0 olur. Su/uyku/mod kalır.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={resetDay} className="min-h-[52px] rounded-2xl bg-rose-500 text-white font-extrabold text-sm press">Evet, Sıfırla</button>
+              <button onClick={() => setConfirmReset(false)} className="min-h-[52px] rounded-2xl bg-card2 border border-line font-extrabold text-sm press">Vazgeç</button>
+            </div>
+          </div>
+        )}
+      </section>
+
       <div className="grid grid-cols-4 gap-2">
         {[["kyk", "Öğünler", Utensils], ["meals", "Ekle", Plus], ["market", "BİM", ShoppingCart], ["recipes", "Tarif", BookOpen]].map(([id, label, Icon]) => (
           <button key={id} onClick={() => setSub(id)}
@@ -283,12 +368,23 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
           {/* Hızlı ekleme */}
           <section className="card p-4 space-y-3">
             <SectionTitle icon={Zap}>Hızlı Ekle</SectionTitle>
+            <div>
+              <p className="label mb-2">Hangi öğün?</p>
+              <div className="grid grid-cols-4 gap-1.5">
+                {MEAL_SLOTS.map((slot) => (
+                  <button key={slot} onClick={() => setAddSlot(slot)}
+                    className={`min-h-[48px] rounded-2xl text-xs font-extrabold border press ${addSlot === slot ? "bg-lime text-oled border-lime" : "bg-card2 border-line text-slate-300"}`}>
+                    {SLOT_EMOJI[slot]} {SLOT_LABEL[slot]}
+                  </button>
+                ))}
+              </div>
+            </div>
             {frequent.length > 0 && (
               <div>
                 <p className="label mb-2">Sık yediklerin</p>
                 <div className="flex flex-wrap gap-1.5">
                   {frequent.map((f) => (
-                    <button key={f.name} onClick={() => addFood({ name: f.name, kcal: f.kcal, protein: f.protein, carb: f.carb || 0, fat: f.fat || 0, fiber: f.fiber || 0 })}
+                    <button key={f.name} onClick={() => addFood({ name: f.name, kcal: f.kcal, protein: f.protein, carb: f.carb || 0, fat: f.fat || 0, fiber: f.fiber || 0, ...(f.slot ? { slot: f.slot } : {}) })}
                       className="chip !min-h-[44px]">
                       <Plus size={14} className="text-lime" /> {f.name}
                       <span className="text-slate-500 tabular-nums">{f.kcal} kcal</span>
@@ -354,8 +450,10 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
                 {dailyLog.extraFoods.map((f, idx) => (
                   <div key={idx} className="flex items-center gap-2 bg-oled/60 border border-line rounded-2xl pl-3.5 pr-1.5 py-1.5">
                     <span className="flex-1 min-w-0">
-                      <span className="block text-[13px] font-semibold truncate">{f.name}</span>
-                      <span className="block text-[11px] text-sky-300 tabular-nums">{f.kcal} kcal • {f.protein}g P{f.carb ? ` • ${f.carb}g K` : ""}{f.fat ? ` • ${f.fat}g Y` : ""}</span>
+                      <span className="block text-[13px] font-semibold truncate">
+                        {f.slot ? <span className="text-lime font-extrabold">{SLOT_LABEL[f.slot]} • </span> : null}{f.name}
+                      </span>
+                      <span className="block text-[11px] text-sky-300 tabular-nums">{f.kcal} kcal • {f.protein}g P{f.carb ? ` • ${f.carb}g K` : ""}{f.fat ? ` • ${f.fat}g Y` : ""}{f.source === "pt" ? " • PT AI ekledi" : ""}</span>
                     </span>
                     <button aria-label="Sil" onClick={() => delExtra(idx)}
                       className="min-w-[48px] min-h-[48px] rounded-xl text-rose-400 flex items-center justify-center press"><Trash2 size={17} /></button>
@@ -447,7 +545,7 @@ export default function NutritionTab({ profile, todayPlan, dailyLog, setDailyLog
                 <span className="text-xs font-bold text-lime tabular-nums shrink-0">{r.kcal} kcal • {r.protein}g P</span>
               </div>
               <p className="text-[13px] text-slate-400 leading-relaxed mt-1">{r.desc}</p>
-              <button onClick={() => addFood({ name: r.name, kcal: r.kcal, protein: r.protein, carb: 0, fat: 0, fiber: 0 })}
+              <button onClick={() => addFood({ name: r.name, kcal: r.kcal, protein: r.protein, carb: 0, fat: 0, fiber: 0, slot: /gece/i.test(r.name) ? "gece" : "ara" })}
                 className="btn-ghost w-full mt-3 !min-h-[48px]">
                 <Plus size={16} className="text-lime" /> Bugüne Ekle
               </button>

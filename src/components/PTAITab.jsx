@@ -8,6 +8,7 @@ import { calcMacros, localDateKey } from "../utils/storage";
 import { consumedTotals, readiness, programDayForDate, weightTrend } from "../utils/machine";
 import { listenOnce, speak, stopSpeaking, sttSupported, ttsSupported } from "../utils/speech";
 import { kykContextText, kykConsumedTotals } from "../utils/kyk";
+import { applyDayFoodActions, dayEntries } from "../utils/dayLog";
 import { MEAL_PLAN } from "../data/nutritionData";
 import { calorieAdvice } from "../utils/machine";
 import Logo from "./Logo";
@@ -38,7 +39,7 @@ function stripForDisplay(text) {
 export default function PTAITab({
   profile, setProfile, bodyweights, setBodyweights, todayPlan, dailyLog, setDailyLog,
   market, messages, setMessages, program, history, setHistory, completedSessions, dailyLogs, dateKey, applyLifeMode,
-  kykMenus, kykCompliance,
+  kykMenus, kykCompliance, setKykCompliance,
 }) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -66,20 +67,13 @@ export default function PTAITab({
   };
 
   /// AI aksiyonlarını dailyLog + profile + bodyweights + history üzerine uygular
-  const applyActions = (act) => {
+  const applyActions = (act, userText) => {
     if (!act || typeof act !== "object") return [];
     const logs = [];
     const next = { ...dailyLog };
     let nextProfile = { ...profile };
     let profileChanged = false;
     let dailyChanged = false;
-    const nn = (v) => Math.max(0, Math.round(Number(v) || 0));
-    const cleanFood = (f) => ({
-      name: String(f.name || "Yemek").slice(0, 80),
-      kcal: nn(f.kcal), protein: nn(f.protein),
-      carb: nn(f.carb), fat: nn(f.fat), fiber: nn(f.fiber),
-    });
-
     if (Number(act.setWeight) > 30 && Number(act.setWeight) < 250) {
       const w = Number(act.setWeight);
       nextProfile.weight = w;
@@ -105,45 +99,32 @@ export default function PTAITab({
     }
     if (profileChanged) setProfile(nextProfile);
 
-    if (act.clearExtraFoods === true) { next.extraFoods = []; dailyChanged = true; logs.push("Eklenen yemekler temizlendi"); }
-    if (Array.isArray(act.replaceExtraFoods)) {
-      next.extraFoods = act.replaceExtraFoods.map(cleanFood);
-      dailyChanged = true;
-      logs.push("Yemek listesi güncellendi");
-    } else {
-      if (Array.isArray(act.removeFoodNames) && act.removeFoodNames.length) {
-        const terms = act.removeFoodNames.map((t) => String(t).toLocaleLowerCase("tr-TR").trim()).filter(Boolean);
-        const before = (next.extraFoods || []).length;
-        next.extraFoods = (next.extraFoods || []).filter(
-          (f) => !terms.some((t) => (f.name || "").toLocaleLowerCase("tr-TR").includes(t)));
-        if (before !== next.extraFoods.length) { dailyChanged = true; logs.push(`${before - next.extraFoods.length} yemek çıkarıldı`); }
-      }
-      if (Array.isArray(act.addFoods) && act.addFoods.length) {
-        const cleaned = act.addFoods.map(cleanFood);
-        next.extraFoods = [...(next.extraFoods || []), ...cleaned];
-        dailyChanged = true;
-        logs.push(...cleaned.map((f) => `+${f.name} (${f.kcal} kcal, ${f.protein}g P)`));
-      }
-    }
+    // Yemek/tik/Uydum aksiyonları tek motordan (dayLog): slot zorunlu,
+    // kullanıcının söylediği öğün modeli ezer, dedupe var, düzeltme
+    // tik+Uydum+ekstra hepsini sıfırlar. replaceMeals önce uygulanır ki
+    // slot eşlemesi yeni plan listesine göre yapılsın.
     if (Array.isArray(act.replaceMeals) && act.replaceMeals.length) {
       next.customMeals = act.replaceMeals.map(String);
       next.checkedMeals = [];
       dailyChanged = true;
       logs.push("Bugünün öğün planı güncellendi");
     }
-    if (act.markMeal !== undefined && act.markMeal !== null) {
-      const mealsCount = (next.customMeals?.length ? next.customMeals : todayPlan.meals).length;
-      const current = new Set(next.checkedMeals || []);
-      if (act.markMeal === "all") {
-        for (let i = 0; i < mealsCount; i++) current.add(i);
-        logs.push("Tüm öğünler işaretlendi");
-      } else {
-        const idx = Number(act.markMeal) - 1;
-        if (idx >= 0 && idx < mealsCount) { current.add(idx); logs.push(`${idx + 1}. öğün işaretlendi`); }
-      }
-      next.checkedMeals = [...current].sort((a, b) => a - b);
-      dailyChanged = true;
+    const foodResult = applyDayFoodActions({
+      dailyLog: next,
+      complianceDay: kykCompliance?.[dateKey] || {},
+      act,
+      mealsList: next.customMeals?.length ? next.customMeals : todayPlan.meals,
+      userText,
+    });
+    Object.assign(next, foodResult.dailyLog);
+    if (foodResult.dailyChanged) dailyChanged = true;
+    if (foodResult.complianceChanged && setKykCompliance) {
+      const all = { ...(kykCompliance || {}) };
+      if (Object.keys(foodResult.complianceDay).length) all[dateKey] = foodResult.complianceDay;
+      else delete all[dateKey];
+      setKykCompliance(all);
     }
+    logs.push(...foodResult.logs);
     if (Number(act.addWaterMl) !== 0 && !isNaN(Number(act.addWaterMl))) {
       const delta = Math.max(-8000, Math.min(8000, Number(act.addWaterMl)));
       next.water = Math.min(8000, Math.max(0, (next.water || 0) + delta));
@@ -226,6 +207,8 @@ export default function PTAITab({
       target,
       context: buildLiveContext({
         profile, todayPlan, dailyLog, consumed, target,
+        breakdown: dayEntries({ dailyLog, consumed, kykTotals, complianceDay: kykCompliance?.[dateKey] || {} }),
+        complianceDay: kykCompliance?.[dateKey] || {},
         todayWorkout: programDayForDate(program, new Date(dateKey + "T12:00:00")),
         sessions: completedSessions, bodyweights, readinessInfo: ready, market,
         dateLabel: new Date(dateKey + "T12:00:00").toLocaleDateString("tr-TR", { day: "numeric", month: "long", weekday: "long" }),
@@ -273,7 +256,7 @@ export default function PTAITab({
         });
         delete actions.setLifeMode;
       }
-      const applied = applyActions(actions);
+      const applied = applyActions(actions, userMsg.text);
       const cleanText = stripForDisplay(reply) || "Kaydettim.";
       setMessages([...nextMsgs, { role: "ai", text: cleanText, applied }]);
       if (voiceReply) speak(cleanText);

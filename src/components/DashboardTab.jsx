@@ -12,6 +12,7 @@ import { Ring, Bar, SectionTitle, Sparkline } from "./ui";
 
 import Logo from "./Logo";
 import { menuForDate, dayVerdicts, complianceStats, kykConsumedTotals } from "../utils/kyk";
+import { dayEntries } from "../utils/dayLog";
 import { calorieAdvice } from "../utils/machine";
 import { ShieldAlert } from "lucide-react";
 
@@ -185,6 +186,16 @@ export default function DashboardTab({
         <p className="text-center text-[11px] text-slate-400 mt-2">
           Hedef <b className="text-slate-100 tabular-nums">{target.kcal} kcal</b> • {profile.goal === "cut" ? "Cut" : profile.goal} • {isTrainDay ? "idman günü" : "off gün"}
         </p>
+        {(() => {
+          const b = dayEntries({ dailyLog, consumed, kykTotals, complianceDay: kykCompliance?.[dateKey] || {} });
+          return (
+            <button onClick={() => onGoTab("nutrition")}
+              className="w-full text-center text-[11px] font-semibold text-slate-400 mt-1.5 tabular-nums press min-h-[32px]">
+              Döküm: tikler {b.parts.tickKcal} + Uydum {b.parts.uydumKcal} + ekstralar {b.parts.extraKcal} = {b.totalKcal} kcal
+              <span className="text-sky-300"> • kayıtları gör/düzelt</span>
+            </button>
+          );
+        })()}
         <div className="grid grid-cols-4 gap-2 mt-4 pt-4 border-t border-white/[0.07]">
           {[
             ["Protein", consumed.protein, target.protein, "#38BDF8"],
