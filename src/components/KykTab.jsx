@@ -20,43 +20,48 @@ const VERDICT_STYLE = {
   YEME: "bg-rose-400/15 text-rose-300 border-rose-400/50",
 };
 
-function MealSection({ title, verdicts, mark, onMark, canMark }) {
-  if (!verdicts) {
-    return (
-      <section className="card p-4">
-        <SectionTitle>{title}</SectionTitle>
-        <p className="text-[13px] text-amber-200 bg-amber-400/10 border border-amber-400/30 rounded-2xl px-3.5 py-3 mt-2.5">
+function MealBlock({ title, icon, verdicts, mark, onMark, canMark }) {
+  const plannedKcal = verdicts ? verdicts.reduce((s, v) => s + v.plannedKcal, 0) : 0;
+  const plannedProtein = verdicts ? Math.round(verdicts.reduce((s, v) => s + v.plannedProtein, 0) * 10) / 10 : 0;
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-lime/10 border-y border-lime/25">
+        <span className="text-[13px] font-extrabold tracking-wide text-lime">{icon} {title}</span>
+        {verdicts && (
+          <span className="text-[11px] font-bold text-slate-300 tabular-nums">
+            Emirlerle ~{plannedKcal} kcal • ~{plannedProtein}g P
+          </span>
+        )}
+      </div>
+      {!verdicts ? (
+        <p className="text-[13px] text-amber-200 bg-amber-400/10 px-3.5 py-3">
           Bu öğünün menüsü yok. Uydurma menü yazmıyorum: aylık tabloyu aşağıdan yükle,
           o güne kadar sabit kurallar geçerli (protein bitir, tatlı/kızartma yok, pilav yarım).
         </p>
-      </section>
-    );
-  }
-  const plannedKcal = verdicts.reduce((s, v) => s + v.plannedKcal, 0);
-  const plannedProtein = Math.round(verdicts.reduce((s, v) => s + v.plannedProtein, 0) * 10) / 10;
-  return (
-    <section className="card p-4 space-y-2">
-      <SectionTitle right={
-        <span className="text-[11px] font-bold text-slate-300 tabular-nums">
-          Emirlerle ~{plannedKcal} kcal • ~{plannedProtein}g P
-        </span>
-      }>{title}</SectionTitle>
-      {verdicts.map((v, i) => (
-        <div key={i} className={`flex items-start gap-2.5 rounded-2xl border px-3 py-2.5 ${v.verdict === "YEME" ? "border-rose-400/25 bg-rose-400/[0.04]" : "border-line bg-oled/60"}`}>
-          <span className={`shrink-0 min-w-[58px] text-center text-[11px] font-extrabold px-2 py-1.5 rounded-lg border ${VERDICT_STYLE[v.verdict]}`}>
-            {v.verdict}
-          </span>
-          <span className="flex-1 min-w-0">
-            <span className={`block text-[13px] font-bold leading-snug ${v.verdict === "YEME" ? "text-slate-400 line-through decoration-rose-400/60" : ""}`}>
-              {v.name}
-              <span className="text-slate-400 font-semibold tabular-nums"> • ~{v.kcal} kcal • {v.protein}g P{v.estimated ? " (tahmini)" : ""}</span>
-            </span>
-            <span className="block text-[11px] text-slate-400 leading-snug mt-0.5">{v.reason}</span>
-          </span>
-        </div>
-      ))}
-      {canMark && (
-        <div className="grid grid-cols-2 gap-2 pt-1">
+      ) : (
+        <table className="w-full border-collapse">
+          <tbody>
+            {verdicts.map((v, i) => (
+              <tr key={i} className={`border-b border-line/60 last:border-0 ${v.verdict === "YEME" ? "bg-rose-400/[0.04]" : ""}`}>
+                <td className="align-top py-2 pl-3 pr-1 w-[64px]">
+                  <span className={`block text-center text-[11px] font-extrabold px-1.5 py-1.5 rounded-lg border ${VERDICT_STYLE[v.verdict]}`}>
+                    {v.verdict}
+                  </span>
+                </td>
+                <td className="align-top py-2 pr-3">
+                  <span className={`block text-[13px] font-bold leading-snug ${v.verdict === "YEME" ? "text-slate-400 line-through decoration-rose-400/60" : ""}`}>
+                    {v.name}
+                    <span className="text-slate-400 font-semibold tabular-nums"> • ~{v.kcal} kcal • {v.protein}g P{v.estimated ? " (tahmini)" : ""}</span>
+                  </span>
+                  <span className="block text-[11px] text-slate-400 leading-snug mt-0.5">{v.reason}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {canMark && verdicts && (
+        <div className="grid grid-cols-2 gap-2 p-3">
           <button onClick={() => onMark(mark === "uydum" ? null : "uydum")}
             className={`min-h-[52px] rounded-2xl text-sm font-extrabold flex items-center justify-center gap-1.5 border press ${mark === "uydum" ? "bg-lime text-oled border-lime shadow-glow" : "bg-card2 border-line text-slate-200"}`}>
             <CheckCircle2 size={17} /> Uydum
@@ -67,7 +72,7 @@ function MealSection({ title, verdicts, mark, onMark, canMark }) {
           </button>
         </div>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -245,10 +250,18 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
         </section>
       ) : (
         <>
-          <MealSection title="Kahvaltı Emirleri" verdicts={verdicts.breakfast}
-            mark={marks.breakfast} onMark={(v) => setMark("breakfast", v)} canMark={canMark} />
-          <MealSection title="Akşam Emirleri" verdicts={verdicts.dinner}
-            mark={marks.dinner} onMark={(v) => setMark("dinner", v)} canMark={canMark} />
+          <section className="card overflow-hidden">
+            <div className="px-3.5 pt-3.5 pb-1 flex items-center justify-between gap-2">
+              <SectionTitle>Günün Tablosu — Sabah + Akşam</SectionTitle>
+              <span className="text-[11px] font-bold text-slate-300 tabular-nums shrink-0">
+                Toplam ~{verdicts.plannedKcal} kcal • ~{verdicts.plannedProtein}g P
+              </span>
+            </div>
+            <MealBlock title="SABAH — KAHVALTI" icon="🌅" verdicts={verdicts.breakfast}
+              mark={marks.breakfast} onMark={(v) => setMark("breakfast", v)} canMark={canMark} />
+            <MealBlock title="AKŞAM YEMEĞİ" icon="🌙" verdicts={verdicts.dinner}
+              mark={marks.dinner} onMark={(v) => setMark("dinner", v)} canMark={canMark} />
+          </section>
 
           {/* Protein hesabı + BİM kapatma */}
           <section className="card p-4 space-y-2.5">
@@ -319,20 +332,44 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
           </button>
         }>Aylık Menü Tablosu</SectionTitle>
         {monthDays.length ? (
-          <div className="flex flex-wrap gap-1.5">
-            {monthDays.map((d) => {
-              const md = merged[d];
-              const isUploaded = !!kykMenus?.days?.[d];
-              return (
-                <button key={d} onClick={() => setViewDate(d)}
-                  className={`min-h-[48px] px-3 rounded-2xl border text-xs font-extrabold press tabular-nums ${d === viewDate ? "bg-lime text-oled border-lime" : "bg-card2 border-line text-slate-200"}`}>
-                  {Number(d.slice(8))} {new Date(`${d}T12:00:00`).toLocaleDateString("tr-TR", { weekday: "short" })}
-                  <span className={`block text-[9px] font-bold ${d === viewDate ? "text-oled/70" : "text-slate-400"}`}>
-                    {md.breakfast ? "kahvaltı" : "—"} / {md.dinner ? "akşam" : "—"}{isUploaded ? " • yüklü" : ""}
-                  </span>
-                </button>
-              );
-            })}
+          <div className="rounded-2xl border border-line overflow-hidden">
+            <table className="w-full border-collapse">
+              <thead>
+                <tr className="bg-lime/10 text-left">
+                  <th className="text-[11px] font-extrabold text-lime px-2.5 py-2 w-[54px]">TARİH</th>
+                  <th className="text-[11px] font-extrabold text-lime px-2 py-2">🌅 KAHVALTI</th>
+                  <th className="text-[11px] font-extrabold text-lime px-2 py-2">🌙 AKŞAM</th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthDays.map((d) => {
+                  const md = merged[d];
+                  const isUploaded = !!kykMenus?.days?.[d];
+                  const sel = d === viewDate;
+                  return (
+                    <tr key={d} onClick={() => setViewDate(d)}
+                      className={`border-t border-line/60 cursor-pointer align-top ${sel ? "bg-lime/[0.13]" : ""}`}>
+                      <td className={`px-2.5 py-2.5 text-xs font-extrabold tabular-nums ${sel ? "text-lime" : "text-slate-200"}`}>
+                        {Number(d.slice(8))}
+                        <span className="block text-[9px] font-bold text-slate-400">
+                          {new Date(`${d}T12:00:00`).toLocaleDateString("tr-TR", { weekday: "short" })}
+                          {isUploaded ? " • yüklü" : ""}
+                        </span>
+                      </td>
+                      <td className="px-2 py-2.5 text-[11px] leading-snug text-slate-300">
+                        {md.breakfast?.length ? md.breakfast.join(", ") : <span className="text-slate-500">— yok</span>}
+                      </td>
+                      <td className="px-2 py-2.5 text-[11px] leading-snug text-slate-300">
+                        {md.dinner?.length ? md.dinner.join(", ") : <span className="text-slate-500">— yok</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <p className="text-[10px] text-slate-400 px-2.5 py-2 border-t border-line/60">
+              Satıra dokun: o günün sabah + akşam emirleri yukarıdaki tek tabloda açılır.
+            </p>
           </div>
         ) : (
           <p className="text-[13px] text-slate-400">Bu ay için menü yok. Tabloyu yükle.</p>
@@ -385,14 +422,25 @@ export default function KykTab({ profile, market, bodyweights, dateKey, kykMenus
                 <p className="text-sm font-extrabold text-lime">
                   Önizleme: {preview.count} gün bulundu ({preview.source})
                 </p>
-                <div className="max-h-44 overflow-y-auto space-y-1">
-                  {Object.entries(preview.days).sort(([a], [b]) => a.localeCompare(b)).map(([d, day]) => (
-                    <p key={d} className="text-[11px] text-slate-300 leading-snug">
-                      <b className="text-slate-100 tabular-nums">{d}</b>
-                      {day.breakfast ? ` • K: ${day.breakfast.join(", ")}` : " • K: yok"}
-                      {day.dinner ? ` • A: ${day.dinner.join(", ")}` : " • A: yok"}
-                    </p>
-                  ))}
+                <div className="max-h-56 overflow-y-auto rounded-xl border border-line">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr className="bg-lime/10 text-left">
+                        <th className="text-[10px] font-extrabold text-lime px-2 py-1.5 w-[74px]">TARİH</th>
+                        <th className="text-[10px] font-extrabold text-lime px-2 py-1.5">🌅 KAHVALTI</th>
+                        <th className="text-[10px] font-extrabold text-lime px-2 py-1.5">🌙 AKŞAM</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.entries(preview.days).sort(([a], [b]) => a.localeCompare(b)).map(([d, day]) => (
+                        <tr key={d} className="border-t border-line/60 align-top">
+                          <td className="px-2 py-1.5 text-[11px] font-extrabold text-slate-100 tabular-nums">{d.slice(8)}.{d.slice(5, 7)}</td>
+                          <td className="px-2 py-1.5 text-[11px] leading-snug text-slate-300">{day.breakfast?.length ? day.breakfast.join(", ") : "—"}</td>
+                          <td className="px-2 py-1.5 text-[11px] leading-snug text-slate-300">{day.dinner?.length ? day.dinner.join(", ") : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button onClick={savePreview} className="btn-primary !min-h-[52px]">Kaydet, Emirleri Çıkar</button>
