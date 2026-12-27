@@ -2605,4 +2605,121 @@ ok("tur14 meşru yolları bozmaz: etmeyesinler + değişsin uygulanır", () => {
   });
 });
 
+// ============================================================
+// v4.6 tur 15: belirteçli ters "devam edelim şu planla / devam
+// şu planla / devam edelim eski planla / devam edelim mevcut
+// haliyle planla" kilit, zarf bileşikleri "planla normal
+// şekilde/mevcut haliyle/şimdiki haliyle/bu haliyle/şu şekilde/
+// eski haliyle devam" kilit, argo "devam kankaa planla /
+// devamkeee lan planla" kilit, geçişli "planla (hiç)
+// değiştirmeden devam" tam kilit (replaceMeals de ezemez,
+// 2210 değil 3340). Baz yine 3220; whey ile 3340, extrasOnly
+// sonrası 2150 olmalı.
+// ============================================================
+const tur15LockTexts = [
+  // 1) Belirteçli ters devam
+  "devam edelim şu planla, whey içtim ekle",
+  "devam şu planla, whey içtim ekle",
+  "devam edelim eski planla, whey içtim ekle",
+  "devam edelim mevcut haliyle planla, whey içtim ekle",
+  // 2) Zarf bileşikleri
+  "planla normal şekilde devam, whey içtim ekle",
+  "planla mevcut haliyle devam, whey içtim ekle",
+  "planla şimdiki haliyle devam, whey içtim ekle",
+  "planla bu haliyle devam, whey içtim ekle",
+  "planla şu şekilde devam, whey içtim ekle",
+  "planla eski haliyle devam, whey içtim ekle",
+  // 3) Argo
+  "devam kankaa planla, whey içtim ekle",
+  "devamkeee lan planla, whey içtim ekle",
+  // 4) Geçişli olumsuz zarf-fiil: tam kilit
+  "planla değiştirmeden devam, whey içtim ekle",
+  "planla hiç değiştirmeden devam, whey içtim ekle",
+];
+ok("tur15 belirteçli ters/zarf bileşiği/argo/değiştirmeden devam niyeti algısı", () => {
+  tur15LockTexts.forEach((t) => {
+    assert.equal(isMealPlanChangeIntent(t), false, t);
+    assert.equal(isExtrasOnlyIntent(t), false, t);
+    assert.equal(isCorrectionIntent(t), false, t);
+  });
+  // Meşru emirler korunur (kankaa/lan tek başına kilit değildir)
+  assert.equal(isMealPlanChangeIntent("bugünü planla"), true);
+  assert.equal(isMealPlanChangeIntent("kankaa bugünü planla"), true);
+  assert.equal(isMealPlanChangeIntent("lan bugünü planla"), true);
+  assert.equal(isMealPlanChangeIntent("devam et lan, bugünü planla"), true);
+  // Olumsuz devam yeni zarflarla da kilit değildir
+  assert.equal(isMealPlanChangeIntent("şu planla devam etmeyesin, planı değiştir"), true);
+  assert.equal(isMealPlanChangeIntent("planla bu haliyle devam etmeyesin, planı değiştir"), true);
+  assert.equal(isMealPlanChangeIntent("devam etmeyesin şu planla, planı değiştir"), true);
+  assert.equal(isMealPlanChangeIntent("devam etmeyesin mevcut haliyle planla, planı değiştir"), true);
+  assert.equal(isMealPlanChangeIntent("planla normal şekilde devam etmeyesinler, planı değiştir"), true);
+});
+ok("tur15 kilit + whey: her sapmada 3340, kayıtlar korunur, replaceMeals ezemez", () => {
+  tur15LockTexts.forEach((text) => {
+    tur7SapmaActs.forEach((act) => {
+      const r = tur5Run(act, text, tur7Log());
+      if (act.replaceMeals) assert.equal(r.planResult.applied, false, text);
+      tur7Expect3340(r, text);
+    });
+  });
+});
+ok("tur15 kilit yemeksiz: kayıtlar aynen 3220, uydurma yemek yok", () => {
+  ["devam edelim şu planla", "devam şu planla",
+   "devam edelim eski planla", "devam edelim mevcut haliyle planla",
+   "planla normal şekilde devam", "planla mevcut haliyle devam",
+   "planla şimdiki haliyle devam", "planla bu haliyle devam",
+   "planla şu şekilde devam", "planla eski haliyle devam",
+   "devam kankaa planla", "devamkeee lan planla",
+   "planla değiştirmeden devam", "planla hiç değiştirmeden devam",
+  ].forEach((text) => {
+    [{ clearExtraFoods: true }, { resetDay: true },
+     { replaceDayFoods: [AKSAM] }, { addFoods: [WHEY] },
+     { replaceMeals: INVENTED_MEALS },
+    ].forEach((act) => {
+      const r = tur5Run(act, text, tur7Log());
+      if (act.replaceMeals) assert.equal(r.planResult.applied, false, text);
+      assert.deepEqual(r.dailyLog.customMeals, CUSTOM_MEALS, text);
+      assert.deepEqual(r.dailyLog.checkedMeals, [0, 1], text);
+      assert.deepEqual(r.complianceDay, { dinner: "uydum" }, text);
+      assert.equal(r.dailyLog.extraFoods.length, 2, text);
+      assert.equal(totalKcal(r), 3220, text);
+    });
+  });
+});
+ok("tur15 kilit + açık extrasOnly: sadece ekstralar gider, 2150", () => {
+  ["devam edelim şu planla, sadece ekstraları temizle",
+   "planla normal şekilde devam, sadece ekstraları temizle",
+   "planla eski haliyle devam, sadece ekstraları temizle",
+   "devam kankaa planla, sadece ekstraları temizle",
+   "devamkeee lan planla, sadece ekstraları temizle",
+   "planla değiştirmeden devam, sadece ekstraları temizle",
+   "planla hiç değiştirmeden devam, sadece ekstraları temizle",
+  ].forEach((text) => {
+    const r = tur5Run(
+      { clearExtraFoods: true, resetDay: true, replaceMeals: INVENTED_MEALS },
+      text, tur7Log(),
+    );
+    assert.equal(r.planResult.applied, false, text);
+    assert.deepEqual(r.dailyLog.customMeals, CUSTOM_MEALS, text);
+    tur4Expect2150(r);
+  });
+});
+ok("tur15 meşru yolları bozmaz: olumsuz devam + planı değiştir uygulanır", () => {
+  const NEW_MEALS = ["Kahvaltı: omlet", "Ara öğün: lor", "Ara öğün: whey", "Akşam: tavuk + yatmadan lor"];
+  ["bugünü planla",
+   "kankaa bugünü planla",
+   "lan bugünü planla",
+   "şu planla devam etmeyesin, planı değiştir",
+   "planla bu haliyle devam etmeyesin, planı değiştir",
+   "devam etmeyesin mevcut haliyle planla, planı değiştir",
+   "planla normal şekilde devam etmeyesinler, planı değiştir",
+  ].forEach((text) => {
+    const r = tur5Run({ replaceMeals: NEW_MEALS }, text, tur7Log());
+    assert.equal(r.planResult.applied, true, text);
+    assert.deepEqual(r.dailyLog.customMeals, NEW_MEALS, text);
+    assert.deepEqual(r.dailyLog.checkedMeals, [], text);
+    assert.equal(totalKcal(r), 2090, text);
+  });
+});
+
 console.log(`\n${passed} test geçti`);
