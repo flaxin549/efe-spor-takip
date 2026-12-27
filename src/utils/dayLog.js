@@ -127,37 +127,127 @@ export function isCorrectionIntent(text) {
 /// temizle" kalıbı ya da düzeltme işareti olmadan "ekstraları temizle"
 /// denirse ekstralarla sınırlıdır (tikler + Uydum durur).
 /// Olumsuzlama kapsamı genişletir: "sadece ekstralar değil tikler de
-/// yanlış" ekstralarla sınırlı DEĞİLDİR, tam düzeltmedir. "Ekstra
-/// yemek kayıtlarının hepsini temizle/sil" de ekstralarla sınırlıdır
-/// (hepsini, ekstra kayıtların hepsidir; günün hepsi değil).
+/// yanlış" ekstralarla sınırlı DEĞİLDİR, tam düzeltmedir. Uzun
+/// olumsuzlama da öyle: "sadece ekstra yemek kayıtlarının hepsi
+/// değil tikler de yanlış" (ekstra ile değil arasında 3+ kelime).
+/// "Ekstra yemek kayıtlarının hepsini temizle/sil" ekstralarla
+/// sınırlıdır (hepsini, ekstra kayıtların hepsidir; günün hepsi
+/// değil), zarf araya girse de: "hepsini hemen şimdi temizle",
+/// "hepsini bir zahmet temizle", "hepsini lütfen hemen şimdi temizle".
 export function isExtrasOnlyIntent(text) {
   const n = normName(text);
   // "sadece ekstralar değil ..." / "ekstra kayıtlar değil ..." /
+  // "sadece ekstra yemek kayıtlarının hepsi değil tikler de ..." /
   // "değil sadece ekstralar, tikler de ...": olumsuzlanan ekstralardır.
   // Fiil araya girdiyse ("ekstraları temizle, tikler yanlış değil")
   // olumsuzlama ekstralara ait değildir, kapsam dar kalır.
-  if (/\b(ekstra|eklenen)\w*(?:\s+(?!temizle|sil|kaldir)\w+){0,2}?\s+degil/.test(n)) return false;
+  if (/\b(ekstra|eklenen)\w*(?:\s+(?!(?:temizle|sil|kaldir|duzelt)\w*\b)\w+){0,6}?\s+degil\b/.test(n)) return false;
   if (/\bdegil\s+(sadece|yalnizca)\s+(ekstra|eklenen)/.test(n)) return false;
   if (/\b(sadece|yalnizca)\s+(ekstra|eklenen)/.test(n)) return true;
-  const strong = /duzelt|yanlis|hatali|sifirla|sisik|sisir|fazla (say|yaz)|toplam.*olmal|cifte|dahil|birlikte|(gunu|bugunu|her seyi)\s+(temizle|sil)/.test(n);
-  return !strong && /\b(ekstra|eklenen)\w*\s+(\w+\s+){0,4}(temizle|sil|kaldir)/.test(n);
+  const strong = /duzelt|yanlis|hatali|sifirla|sisik|sisir|fazla (say|yaz)|toplam.*olmal|cifte|dahil|birlikte|(gunu|bugunu|her seyi)(?:\s+\w+){0,3}?\s+(temizle|sil|kaldir)|(gunun|bugunun)\s+(hepsini|tamamini|kayitlarini|her seyi)/.test(n);
+  // Ekstra ... temizle/sil/kaldır: isim tamlaması + zarflar
+  // ("yemek kayıtlarının hepsini hemen şimdi bir zahmet") araya
+  // girebilir. Araya tik/Uydum/gün girerse kapsam ekstralarla
+  // sınırlı değildir ("ekstralar ve tikleri temizle" tam temizlik).
+  return !strong && /\b(ekstra|eklenen)\w*(?:\s+(?!(?:tik|uydum|gun|bugun)\w*\b)\w+){0,10}?\s+(temizle|sil|kaldir)/.test(n);
+}
+
+/// Fiil kökünden sonrası olumsuz / danışma / konuşanın kendi eylemi
+/// mi? rest: kökten sonraki ek + devamı ("me sakin", "mek
+/// istemiyorum", "meli miyim", "meden sadece...", "ir misin").
+/// Olumsuz ek koruması: kök eşleşmesi yetmez, ek de istek olmalı.
+/// "planı değiştirme sakın", "planı yenileme", "planı güncellemeden
+/// sadece ekstraları temizle", "planı değiştirmek istemiyorum",
+/// "planı değiştirmeli miyim" plan değişikliği DEĞİLDİR; model bu
+/// mesajda replaceMeals gönderirse plan ve tikler korunur.
+/// Mastar/isim-fiil nötrdür: "değiştirmek istiyorum", "değiştirmeni
+/// istiyorum", "değiştirmem lazım" meşru istektir, sadece olumsuz
+/// devamla ("istemiyorum", "gerek yok", "değil") elenir.
+function isNegativeOrNonRequestVerbForm(rest) {
+  const suffix = (rest || "").split(" ")[0];
+  const after = (rest || "").slice(suffix.length).trim();
+  if (!suffix) return false; // yalın emir: değiştir / güncelle / yenile
+  // Olumsuz şimdiki/geniş/geçmiş/öğrenilen: değiştirmiyorum,
+  // değiştirmez, değiştirmedi(m), değiştirmemiş, ayarlamaz
+  if (/^m[iu]yor/.test(suffix)) return true;
+  if (/^m[ea]z/.test(suffix)) return true;
+  if (/^m[ea]d[iu]/.test(suffix)) return true;
+  if (/^m[ea]m[iu]s/.test(suffix)) return true;
+  // -meli/-malı: "değiştirmeli miyim" danışmadır, istek değildir
+  if (/^m[ea]l[iu]/.test(suffix)) return true;
+  // -meden/-maksızın: güncellemeden, değiştirmeden, ayarlamaksızın
+  if (/^m[ea](?:d[ea]n|ks[iu]z[iu]n)/.test(suffix)) return true;
+  // Olumsuz emir: değiştirme, yenileme, değiştirmeyin(iz),
+  // değiştirmesin, değiştirmeyelim, ayarlamayın, ayarlamasın
+  if (/^m[ea]$/.test(suffix)) return true;
+  if (/^m[ea]y(?:in|iniz|elim|alim)$/.test(suffix)) return true;
+  if (/^m[ea]s(?:in|iniz)$/.test(suffix)) return true;
+  // Olumsuz zarf-fiil: değiştirmeyip, değiştirmeyince
+  if (/^m[ea]y(?:ip|ince)$/.test(suffix)) return true;
+  // 1. tekil olumsuz geniş: değiştirmem / ayarlamam ("değiştirmem
+  // lazım" isim-fiildir, meşru istektir)
+  if (/^m[ea]m$/.test(suffix)
+    && !/^(lazim|gerek|gerekiyor|sart)\b/.test(after)) return true;
+  // Mastar/isim-fiil + olumsuz devam: değiştirmek istemiyorum,
+  // değiştirmeyi istemem, değiştirmeni istemiyorum, değiştirmeye
+  // gerek yok, değiştirmek zorunda değilim, değiştirmek değil
+  if (/^m[ea](?:k|y[iu]|y[ea]|n[iu]|n[iu]z[iu]|s[iu]n[iu]|m[iu]|m[iu]z[iu]|n|n[iu]z|s[iu]|m[iu]z|leri|lerini)$/.test(suffix)
+    && /^(?:(?:hic|asla)\s+)?(?:istem[iu]yor\w*|istemem\b|istemez\w*|istemed\w*|gerek yok\w*|gerekmez\b|lazim degil\w*|sart degil\w*|zorunda degil\w*|mecbur degil\w*|niyetim yok\b|degil\b)/.test(after)) return true;
+  // Danışma sorusu: değiştirsem mi, güncellesem mi, değiştireyim mi
+  if (/^(?:s[ea][mk]|y?[ea]y[iu]m)$/.test(suffix)
+    && /^(mi|mu|sence)\b/.test(after)) return true;
+  // Konuşanın kendi eylemi istek değildir: planı değiştirdim /
+  // değiştireceğim / değiştiriyorum / değiştiririm, değiştirince
+  if (/^[dt][iu](?:m|n|k|niz|ler)?$/.test(suffix)) return true;
+  if (/^y?[ea]c[ea]g[iu](?:m|z)$/.test(suffix)) return true;
+  if (/^[iu]yorum$/.test(suffix)) return true;
+  if (/^(?:irim|rim)$/.test(suffix)) return true;
+  if (/^y?[iu]nc[ea]$/.test(suffix)) return true;
+  return false;
 }
 
 /// Kullanıcı AÇIKÇA öğün planının değiştirilmesini mi istiyor?
 /// "öğün planımı değiştir", "yeni öğün planı yaz", "planı baştan yaz"
 /// evet; "akşam planı yedim", "sadece ekstraları temizle", "bugünü
-/// sıfırla", "gece lor yedim ekle" hayır. Plan kelimesinin geçmesi
-/// yetmez, değiştirme/oluşturma fiili gerekir.
+/// sıfırla", "gece lor yedim ekle" hayır. Olumsuz istek de hayır:
+/// "planı değiştirme sakın", "planı yenileme", "planı güncellemeden
+/// ...", "planı değiştirmek istemiyorum", "planı değiştirmeli
+/// miyim", "sakın planı değiştir". Plan kelimesinin geçmesi yetmez,
+/// değiştirme/oluşturma fiili olumlu istek kipiyle gerekir.
 export function isMealPlanChangeIntent(text) {
   const n = normName(text);
-  if (/\b(planla|planlar)\b/.test(n)) return true;
-  // Nesne + değiştirme fiili: "öğün planımı değiştir", "menüyü güncelle",
-  // "öğün düzenimi yenile", "öğün planını düzelt" (bitişik düzelt)
-  if (/\b(plan|ogun|menu|diyet)\w*(?:\s+\w+){0,2}?\s+(degistir|guncelle|yenile|duzenle|ayarla)\w*/.test(n)) return true;
-  if (/\b(plan|ogun|menu|diyet)\w*\s+duzelt\w*/.test(n)) return true;
-  // Nesne + oluşturma fiili (emir/rica kipi; "planı yaptım" geçmişi sayılmaz):
-  // "yeni öğün planı yaz", "bana plan yap", "planı baştan yaz"
-  if (/\b(plan|ogun|menu|diyet)\w*(?:\s+\w+){0,3}?\s+(yaz|yazar|olustur|olusturur|hazirla|hazirlar|yap|yapar|ver|verir|gonder)(sana)?\b/.test(n)) return true;
+  // "sakın/asla" nesne+fiilin hemen önündeyse ya da arada ise
+  // ("sakın planı değiştir", "planı sakın değiştir") olumsuzdur;
+  // "sakın unutma planı değiştir"de sakın unutmayadır, engellemez.
+  const warned = (match, verb) => {
+    const prefix = verb ? match[0].slice(0, match[0].lastIndexOf(verb)) : match[0];
+    return /\b(sakin|asla)\b/.test(prefix)
+      || /\b(sakin|asla)(?:\s+(?:yeni|bir|bana|bugunun|bugunu))*\s*$/
+        .test(n.slice(Math.max(0, match.index - 30), match.index));
+  };
+  const planla = /\b(planla|planlar)\b/.exec(n);
+  if (planla && !warned(planla, planla[1])) return true;
+  // Nesne + değiştirme fiili: "öğün planımı değiştir", "menüyü
+  // güncelle", "öğün düzenimi yenile", "öğün planımı hemen şimdi
+  // bir zahmet değiştir". Fiil eki olumsuz/danışma ise sayılmaz.
+  const changeRe = /\b(plan|ogun|menu|diyet)\w*(?:\s+(?!(?:yedim|ictim|yiyorum|iciyorum|temizle|sil|kaldir)\w*\b)\w+){0,4}?\s+(degistir|guncelle|yenile|duzenle|ayarla)(\w*(?:\s+\w+){0,3})?/g;
+  for (const match of n.matchAll(changeRe)) {
+    if (!warned(match, match[2]) && !isNegativeOrNonRequestVerbForm(match[3] || "")) return true;
+  }
+  // "öğün planını düzelt" / "planı hemen düzelt": düzelt sadece
+  // nesneye bitişik ya da zarf aralığıyla plan değişikliğidir
+  // ("plan kaydını düzelt" kayıt düzeltmesidir, plan değişmez).
+  const duzeltRe = /\b(plan|ogun|menu|diyet)\w*(?:\s+(?:hemen|simdi|lutfen|bir|zahmet|artik|bastan|yeniden)){0,3}?\s+duzelt(\w*(?:\s+\w+){0,3})?/g;
+  for (const match of n.matchAll(duzeltRe)) {
+    if (!warned(match, "duzelt") && !isNegativeOrNonRequestVerbForm(match[2] || "")) return true;
+  }
+  // Nesne + oluşturma fiili (emir/rica kipi; "planı yaptım" geçmişi,
+  // "yeni plan yazma/yazmak istemiyorum/yazmalı mıyım" olumsuzları
+  // sayılmaz): "yeni öğün planı yaz", "bana plan yap", "planı baştan yaz"
+  const createRe = /\b(plan|ogun|menu|diyet)\w*(?:\s+\w+){0,3}?\s+(yaz|yazar|olustur|olusturur|hazirla|hazirlar|yap|yapar|ver|verir|gonder)(sana)?\b/g;
+  for (const match of n.matchAll(createRe)) {
+    if (!warned(match, match[2])) return true;
+  }
   return false;
 }
 

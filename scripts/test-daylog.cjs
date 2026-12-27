@@ -1089,4 +1089,151 @@ ok("tur5 ekstra yemek kayıtlarının hepsini sil: 2150 (saf sıfırlama değil)
   ));
 });
 
+// ============================================================
+// v4.6 tur 6: olumsuz plan isteği, uzun değil olumsuzlaması,
+// zarflı temizleme. Baz yine 3220 (2 tik 1130 + Uydum 1020 +
+// ekstralar 1070); extrasOnly sonrası 2150, whey ile 3340,
+// tam düzeltmede 1070 olmalı.
+// ============================================================
+
+// --- 1) Olumsuz plan isteği plan değişikliği SAYILMAZ ---
+ok("tur6 olumsuz plan isteği niyeti algısı", () => {
+  ["planı değiştirme sakın", "planı yenileme", "menüyü güncelleme",
+   "planı güncellemeden sadece ekstraları temizle",
+   "planı değiştirmeden ara öğünde whey içtim",
+   "planı değiştirmek istemiyorum", "planı değiştirmeyi istemiyorum",
+   "planı değiştirmeni istemiyorum", "planı değiştirmeye gerek yok",
+   "planı değiştirmek zorunda değilim",
+   "planı değiştirmeli miyim", "planı yenilemeli miyim sence",
+   "menüyü güncellemeli miyim", "planı değiştirmeyin",
+   "planı değiştirmesin", "planı değiştirmeyelim",
+   "planı değiştirmiyorum", "planı değiştirmez", "planı değiştirmedi",
+   "planı değiştirmem", "sakın planı değiştir", "planı sakın değiştir",
+   "sakın yeni plan yaz", "yeni plan yazma sakın",
+   "yeni plan yazmak istemiyorum", "öğün planını düzeltme",
+   "planı düzeltmeli miyim", "bugünü planlama sakın",
+   "planı değiştirdim akşam yedim", "planı değiştireceğim",
+   "planı değiştirsem mi",
+  ].forEach((t) => assert.equal(isMealPlanChangeIntent(t), false, t));
+  // Meşru istek kipleri olumsuz ek korumasına takılmaz
+  ["öğün planımı değiştir", "menüyü güncelle", "öğün düzenimi yenile",
+   "planı değiştirmek istiyorum", "planı değiştirmeyi istiyorum",
+   "planı değiştirmeni istiyorum", "planı değiştirmem lazım",
+   "planı değiştirir misin", "menüyü güncelleyebilir misin",
+   "planı değiştirsene", "planı değiştiriver", "planı değiştirin",
+   "öğün planımı hemen şimdi bir zahmet değiştir", "planı hemen düzelt",
+   "sakın unutma planı değiştir", "yeni bir öğün planı yaz",
+  ].forEach((t) => assert.equal(isMealPlanChangeIntent(t), true, t));
+});
+ok("tur6 olumsuz plan + extrasOnly + uydurma replaceMeals: 2150, plan/tik korunur", () => {
+  const log = { ...tur4Log(), customMeals: CUSTOM_MEALS };
+  assert.equal(totalKcal({ dailyLog: log, complianceDay: { dinner: "uydum" } }), 3220);
+  ["planı değiştirme sakın, sadece ekstraları temizle",
+   "planı yenileme, sadece ekstraları temizle",
+   "planı güncellemeden sadece ekstraları temizle",
+   "planı değiştirmek istemiyorum, sadece ekstraları temizle",
+   "planı değiştirmeli miyim sence, sadece ekstraları temizle",
+  ].forEach((text) => {
+    const r = tur5Run(
+      { clearExtraFoods: true, replaceMeals: INVENTED_MEALS }, text, log,
+    );
+    assert.equal(r.planResult.applied, false, text);
+    assert.deepEqual(r.dailyLog.customMeals, CUSTOM_MEALS, text);
+    tur4Expect2150(r);
+  });
+  // Model clear'ı unutup sadece uydurma replaceMeals gönderirse de 2150
+  const r = tur5Run(
+    { replaceMeals: INVENTED_MEALS },
+    "planı değiştirme sakın, sadece ekstraları temizle", log,
+  );
+  assert.equal(r.planResult.applied, false);
+  assert.deepEqual(r.dailyLog.customMeals, CUSTOM_MEALS);
+  tur4Expect2150(r);
+});
+ok("tur6 olumsuz plan + whey + uydurma replaceMeals: 3340, plan/tik korunur", () => {
+  const log = { ...tur4Log(), customMeals: CUSTOM_MEALS };
+  ["planı değiştirme sakın, ara öğünde whey içtim ekle",
+   "planı yenileme, ara öğünde whey içtim ekle",
+   "planı güncellemeden ara öğünde whey içtim ekle",
+   "planı değiştirmek istemiyorum, ara öğünde whey içtim ekle",
+   "planı değiştirmeli miyim, ara öğünde whey içtim ekle",
+  ].forEach((text) => {
+    const r = tur5Run(
+      {
+        replaceMeals: INVENTED_MEALS,
+        addFoods: [{ name: "Whey", kcal: 120, protein: 24, slot: "ara" }],
+      },
+      text, log,
+    );
+    assert.equal(r.planResult.applied, false, text);
+    assert.deepEqual(r.dailyLog.customMeals, CUSTOM_MEALS, text);
+    assert.deepEqual(r.dailyLog.checkedMeals, [0, 1], text);
+    assert.deepEqual(r.complianceDay, { dinner: "uydum" }, text);
+    assert.equal(r.dailyLog.extraFoods.length, 3, text);
+    assert.equal(totalKcal(r), 3340, text); // 3220 + whey
+  });
+});
+ok("tur6 meşru plan değişikliği hâlâ uygulanır", () => {
+  const NEW_MEALS = ["Kahvaltı: omlet", "Ara öğün: lor", "Ara öğün: whey", "Akşam: tavuk + yatmadan lor"];
+  ["öğün planımı hemen şimdi değiştir", "planı değiştirmek istiyorum",
+  ].forEach((text) => {
+    const r = tur5Run({ replaceMeals: NEW_MEALS }, text);
+    assert.equal(r.planResult.applied, true, text);
+    assert.deepEqual(r.dailyLog.customMeals, NEW_MEALS, text);
+  });
+});
+
+// --- 2) Uzun değil olumsuzlaması tam düzeltmedir ---
+ok("tur6 uzun değil olumsuzlaması extrasOnly sayılmaz", () => {
+  ["sadece ekstra yemek kayıtlarının hepsi değil tikler de yanlış",
+   "sadece ekstra yemek kayıtlarının tamamı da değil tikler de yanlış",
+   "ekstra yemek kayıtlarının hepsi değil tikler yanlış",
+   "sadece eklenen yemek kayıtlarının hepsi değil Uydum da yanlış",
+  ].forEach((t) => assert.equal(isExtrasOnlyIntent(t), false, t));
+  // Fiil araya girdiyse olumsuzlama ekstralara ait değildir
+  assert.equal(isExtrasOnlyIntent("sadece ekstraları temizle, tikler yanlış değil"), true);
+});
+ok("tur6 sadece ekstra yemek kayıtlarının hepsi değil tikler de yanlış: 1070 (2395 değil)", () => {
+  const text = "sadece ekstra yemek kayıtlarının hepsi değil tikler de yanlış, düzelt sadece akşam KYK ve gece lor yedim toplam 1070 olmalı";
+  const r = tur5Run({ clearExtraFoods: true, addFoods: [AKSAM, GECE] }, text);
+  assert.deepEqual(r.dailyLog.checkedMeals, []);
+  assert.deepEqual(r.complianceDay, {});
+  assert.equal(totalKcal(r), 1070);
+  // Model replaceExtraFoods / uydurma replaceMeals'e sapsa da 1070
+  assert.equal(totalKcal(tur5Run({ replaceExtraFoods: [AKSAM, GECE] }, text)), 1070);
+  const r2 = tur5Run(
+    { clearExtraFoods: true, addFoods: [AKSAM, GECE], replaceMeals: INVENTED_MEALS }, text,
+  );
+  assert.equal(r2.planResult.applied, false);
+  assert.equal(r2.dailyLog.customMeals, undefined);
+  assert.equal(totalKcal(r2), 1070);
+});
+
+// --- 3) Zarflı temizleme extrasOnly'dir ---
+ok("tur6 zarflı temizleme extrasOnly algılanır", () => {
+  ["ekstra yemek kayıtlarının hepsini hemen şimdi temizle",
+   "ekstra yemek kayıtlarının hepsini bir zahmet temizle",
+   "ekstra yemek kayıtlarının hepsini lütfen hemen şimdi temizle",
+   "ekstra yemek kayıtlarının hepsini lütfen hemen şimdi bir zahmet temizle",
+   "ekstraları bir zahmet temizle",
+   "ekstra yemek kayıtlarının hepsini hemen şimdi sil",
+  ].forEach((t) => assert.equal(isExtrasOnlyIntent(t), true, t));
+  // Kapsamı genişleten kalıplar zarfla da extrasOnly değildir
+  assert.equal(isExtrasOnlyIntent("bugünün hepsini hemen şimdi temizle, ekstra kayıtlar da gitsin"), false);
+  assert.equal(isExtrasOnlyIntent("ekstraları ve tikleri temizle"), false);
+});
+ok("tur6 zarflı temizleme: 2150 (0 değil), tikler + Uydum durur", () => {
+  ["ekstra yemek kayıtlarının hepsini hemen şimdi temizle",
+   "ekstra yemek kayıtlarının hepsini bir zahmet temizle",
+  ].forEach((text) => {
+    tur4Expect2150(tur5Run({ clearExtraFoods: true }, text));
+    // Model resetDay'e sapsa bile işlem ekstralarla sınırlı
+    tur4Expect2150(tur5Run({ resetDay: true }, text));
+    // Model hiçbir şey göndermese / uydurma replaceMeals gönderse de
+    const r = tur5Run({ replaceMeals: INVENTED_MEALS }, text);
+    assert.equal(r.planResult.applied, false, text);
+    tur4Expect2150(r);
+  });
+});
+
 console.log(`\n${passed} test geçti`);
