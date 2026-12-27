@@ -436,11 +436,11 @@ export function planOtherProtein(meals) {
       const m = n.match(re);
       if (m) { const p = Math.round(+m[1].replace(",", ".") * perGram); protein += p; found.push(`${label} ~${p}g`); }
     };
-    grab(/(\d+(?:[.,]\d+)?)\s*g?\s*(?:aknaz\s*)?lor/, 0.13, "lor");
+    grab(/(\d+(?:[.,]\d+)?)\s*g?\s*(?:aknaz|mis\s*)?lor/, 0.15, "lor");
     grab(/(\d+(?:[.,]\d+)?)\s*olcek whey/, 24, "whey");
-    grab(/(\d+(?:[.,]\d+)?)\s*g?\s*(?:pilic\s*)?fume/, 0.2, "füme");
-    if (n.includes("ton")) { protein += 28; found.push("ton ~28g"); }
-    if (n.includes("nohut")) { protein += 20; found.push("nohut ~20g"); }
+    grab(/(\d+(?:[.,]\d+)?)\s*g?\s*(?:pilic\s*)?fume/, 0.19, "füme");
+    if (n.includes("ton")) { protein += 20; found.push("ton 80g ~20g"); }
+    if (n.includes("nohut")) { protein += 12; found.push("nohut 175g ~12g"); }
     grab(/(\d+(?:[.,]\d+)?)\s*g?\s*(?:islatilmis\s*)?yulaf/, 0.13, "yulaf");
     if (n.includes("lavas")) { protein += 8; found.push("lavaş ~8g"); }
   }
@@ -562,9 +562,11 @@ export function compensationPlan(meal) {
 /// "KYK kahvaltı + 80g yulaf + 1 tk fıstık ezmesi" → [{name, kcal, protein}]
 /// Bilinmeyen segment (tarçın, tuzlu su…) atlanır; makro tahmini standarttır.
 const EXTRA_FOODS = [
-  // [anahtar, kcal/100g, protein/100g] — gram yazıyorsa gramla çarpılır
-  ["yulaf", 380, 13], ["lor", 110, 13], ["kuru uzum", 300, 3],
-  ["fume", 110, 20], ["nohut", 164, 9], ["ton", 112, 18],
+  // [anahtar, kcal/100g, protein/100g] — gram yazıyorsa gramla çarpılır.
+  // Lor/füme/ton/nohut değerleri 27.12.2026'da doğrulanan ürün değerleri.
+  ["yulaf", 380, 13], ["lor", 108, 15], ["kuru uzum", 300, 3],
+  ["fume", 103, 19], ["nohut", 139, 7], ["ton", 190, 24.8],
+  ["ekmek", 250, 9],
 ];
 export function parsePlanExtras(mealText) {
   const out = [];
@@ -574,6 +576,7 @@ export function parsePlanExtras(mealText) {
     if (!seg || n.includes("kyk")) continue;
     const grams = Number((n.match(/(\d+(?:[.,]\d+)?)\s*g\b/) || [])[1]?.replace(",", ".")) || null;
     let kcal = null, protein = null;
+    let segName = seg;
     const whey = n.match(/(\d+(?:[.,]\d+)?)\s*olcek whey/);
     const peanut = n.match(/(\d+(?:[.,]\d+)?)\s*tk fistik ezmesi/);
     const lavas = n.match(/(\d+)\s*(?:tam bugday\s*)?lavas/);
@@ -581,15 +584,16 @@ export function parsePlanExtras(mealText) {
     if (whey) { const s = +whey[1].replace(",", "."); kcal = 120 * s; protein = 24 * s; }
     else if (peanut) { const s = +peanut[1].replace(",", "."); kcal = 95 * s; protein = 4 * s; }
     else if (lavas) { kcal = 120 * +lavas[1]; protein = 4 * +lavas[1]; }
-    else if (patlak) { kcal = 29 * +patlak[1]; protein = +patlak[1]; }
+    else if (patlak) { kcal = 27 * +patlak[1]; protein = 0.5 * +patlak[1]; }
     else {
       const food = EXTRA_FOODS.find(([key]) => n.includes(key));
       if (!food) continue;
-      const g = grams || (food[0] === "ton" ? 160 : food[0] === "nohut" ? 240 : 100);
+      const g = grams || (food[0] === "ton" ? 80 : food[0] === "nohut" ? 175 : food[0] === "fume" ? 60 : food[0] === "ekmek" ? 60 : 100);
       kcal = food[1] * g / 100; protein = food[2] * g / 100;
+      if (!grams) segName = `${segName} (${g}g)`;
     }
     out.push({
-      name: seg.charAt(0).toLocaleUpperCase("tr-TR") + seg.slice(1),
+      name: segName.charAt(0).toLocaleUpperCase("tr-TR") + segName.slice(1),
       kcal: Math.round(kcal), protein: Math.round(protein * 10) / 10,
     });
   }
