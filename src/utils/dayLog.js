@@ -126,11 +126,64 @@ export function isCorrectionIntent(text) {
 /// toplam 1070 olmalı" tam düzeltmedir. Sadece "sadece ekstraları
 /// temizle" kalıbı ya da düzeltme işareti olmadan "ekstraları temizle"
 /// denirse ekstralarla sınırlıdır (tikler + Uydum durur).
+/// Olumsuzlama kapsamı genişletir: "sadece ekstralar değil tikler de
+/// yanlış" ekstralarla sınırlı DEĞİLDİR, tam düzeltmedir. "Ekstra
+/// yemek kayıtlarının hepsini temizle/sil" de ekstralarla sınırlıdır
+/// (hepsini, ekstra kayıtların hepsidir; günün hepsi değil).
 export function isExtrasOnlyIntent(text) {
   const n = normName(text);
+  // "sadece ekstralar değil ..." / "ekstra kayıtlar değil ..." /
+  // "değil sadece ekstralar, tikler de ...": olumsuzlanan ekstralardır.
+  // Fiil araya girdiyse ("ekstraları temizle, tikler yanlış değil")
+  // olumsuzlama ekstralara ait değildir, kapsam dar kalır.
+  if (/\b(ekstra|eklenen)\w*(?:\s+(?!temizle|sil|kaldir)\w+){0,2}?\s+degil/.test(n)) return false;
+  if (/\bdegil\s+(sadece|yalnizca)\s+(ekstra|eklenen)/.test(n)) return false;
   if (/\b(sadece|yalnizca)\s+(ekstra|eklenen)/.test(n)) return true;
-  const strong = /duzelt|yanlis|hatali|sifirla|sisik|fazla (say|yaz)|toplam.*olmal|hepsini sil|cifte/.test(n);
-  return !strong && /\b(ekstra|eklenen)\w*\s+(\w+\s+){0,2}(temizle|sil|kaldir)/.test(n);
+  const strong = /duzelt|yanlis|hatali|sifirla|sisik|sisir|fazla (say|yaz)|toplam.*olmal|cifte|dahil|birlikte|(gunu|bugunu|her seyi)\s+(temizle|sil)/.test(n);
+  return !strong && /\b(ekstra|eklenen)\w*\s+(\w+\s+){0,4}(temizle|sil|kaldir)/.test(n);
+}
+
+/// Kullanıcı AÇIKÇA öğün planının değiştirilmesini mi istiyor?
+/// "öğün planımı değiştir", "yeni öğün planı yaz", "planı baştan yaz"
+/// evet; "akşam planı yedim", "sadece ekstraları temizle", "bugünü
+/// sıfırla", "gece lor yedim ekle" hayır. Plan kelimesinin geçmesi
+/// yetmez, değiştirme/oluşturma fiili gerekir.
+export function isMealPlanChangeIntent(text) {
+  const n = normName(text);
+  if (/\b(planla|planlar)\b/.test(n)) return true;
+  // Nesne + değiştirme fiili: "öğün planımı değiştir", "menüyü güncelle",
+  // "öğün düzenimi yenile", "öğün planını düzelt" (bitişik düzelt)
+  if (/\b(plan|ogun|menu|diyet)\w*(?:\s+\w+){0,2}?\s+(degistir|guncelle|yenile|duzenle|ayarla)\w*/.test(n)) return true;
+  if (/\b(plan|ogun|menu|diyet)\w*\s+duzelt\w*/.test(n)) return true;
+  // Nesne + oluşturma fiili (emir/rica kipi; "planı yaptım" geçmişi sayılmaz):
+  // "yeni öğün planı yaz", "bana plan yap", "planı baştan yaz"
+  if (/\b(plan|ogun|menu|diyet)\w*(?:\s+\w+){0,3}?\s+(yaz|yazar|olustur|olusturur|hazirla|hazirlar|yap|yapar|ver|verir|gonder)(sana)?\b/.test(n)) return true;
+  return false;
+}
+
+/// PT'nin replaceMeals (öğün planı listesi) aksiyonunu uygular — ama
+/// sadece kullanıcı açıkça plan değişikliği istediyse. İstemediyse
+/// uydurma replaceMeals yok sayılır: plan (customMeals) da tikler de
+/// ezilmez. Bu koruma dayLog dışında (PTAITab'da) koşulsuz uygulanınca
+/// "sadece ekstraları temizle" / "bugünü sıfırla" / normal yemek
+/// mesajında modelin gönderdiği replaceMeals tikleri siliyordu.
+/// Meşru plan değişikliğinde eski tikler indeks bazlı olduğu için
+/// temizlenir (yeni listede karşılığı yok), ekstralar + Uydum durur.
+export function applyReplaceMeals({ dailyLog, act, userText } = {}) {
+  if (!Array.isArray(act?.replaceMeals) || !act.replaceMeals.length) {
+    return { dailyLog, applied: false, dailyChanged: false, logs: [] };
+  }
+  if (!isMealPlanChangeIntent(userText)) {
+    return {
+      dailyLog, applied: false, dailyChanged: false,
+      logs: ["Öğün planı değiştirilmedi (plan değişikliği istemedin, plan ve tikler korundu)"],
+    };
+  }
+  return {
+    dailyLog: { ...(dailyLog || {}), customMeals: act.replaceMeals.map(String), checkedMeals: [] },
+    applied: true, dailyChanged: true,
+    logs: ["Bugünün öğün planı güncellendi"],
+  };
 }
 
 /// İki yemek aynı kayıt mı? Aynı gün içinde: slotlar uyumlu (ikisi de

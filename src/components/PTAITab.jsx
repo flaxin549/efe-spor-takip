@@ -8,7 +8,7 @@ import { calcMacros, localDateKey } from "../utils/storage";
 import { consumedTotals, readiness, programDayForDate, weightTrend } from "../utils/machine";
 import { listenOnce, speak, stopSpeaking, sttSupported, ttsSupported } from "../utils/speech";
 import { kykContextText, kykConsumedTotals, menuForDate } from "../utils/kyk";
-import { applyDayFoodActions, dayEntries } from "../utils/dayLog";
+import { applyDayFoodActions, applyReplaceMeals, dayEntries } from "../utils/dayLog";
 import { MEAL_PLAN } from "../data/nutritionData";
 import { calorieAdvice } from "../utils/machine";
 import Logo from "./Logo";
@@ -101,14 +101,15 @@ export default function PTAITab({
 
     // Yemek/tik/Uydum aksiyonları tek motordan (dayLog): slot zorunlu,
     // kullanıcının söylediği öğün modeli ezer, dedupe var, düzeltme
-    // tik+Uydum+ekstra hepsini sıfırlar. replaceMeals önce uygulanır ki
-    // slot eşlemesi yeni plan listesine göre yapılsın.
-    if (Array.isArray(act.replaceMeals) && act.replaceMeals.length) {
-      next.customMeals = act.replaceMeals.map(String);
-      next.checkedMeals = [];
-      dailyChanged = true;
-      logs.push("Bugünün öğün planı güncellendi");
-    }
+    // tik+Uydum+ekstra hepsini sıfırlar. replaceMeals de dayLog
+    // korumasından geçer: kullanıcı açıkça plan değişikliği
+    // istemediyse (ekstraları temizle / sıfırla / yemek ekle gibi
+    // mesajlarda) uydurma replaceMeals planı ve tikleri ezemez.
+    // Meşruysa önce uygulanır ki slot eşlemesi yeni listeye göre olsun.
+    const planResult = applyReplaceMeals({ dailyLog: next, act, userText });
+    Object.assign(next, planResult.dailyLog);
+    if (planResult.dailyChanged) dailyChanged = true;
+    logs.push(...planResult.logs);
     const foodResult = applyDayFoodActions({
       dailyLog: next,
       complianceDay: kykCompliance?.[dateKey] || {},
